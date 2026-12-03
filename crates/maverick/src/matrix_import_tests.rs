@@ -139,7 +139,8 @@ async fn cli_refuses_origin_unknown_signature_bad_schema_and_missing_file() {
         return;
     };
     let valid = fixture(23, 11);
-    let incompatible = fixture(24, 13);
+    // One past the newest migration this binary ships, so no new migration makes it fit.
+    let incompatible = fixture(24, crate::version::schema_version() + 1);
     assert!(
         run(db.url(), "origin", &valid, false, true)
             .await
