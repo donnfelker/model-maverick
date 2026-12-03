@@ -473,6 +473,7 @@ pub async fn aggregate_rebuild(
         )
         .await?;
     }
+    batches::stamp_chain(&mut *tx, &args.batch_id, batches::ChainStage::Rebuild).await?;
     tx.commit().await?;
     let output = RebuildOutput {
         batch_id: args.batch_id.clone(),

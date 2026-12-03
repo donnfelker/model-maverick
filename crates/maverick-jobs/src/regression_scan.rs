@@ -317,6 +317,12 @@ pub async fn regression_scan(
     batches::finish_batch(&mut *tx, lease.id(), lease.worker_id(), BatchEnd::Completed)
         .await?
         .ok_or_else(|| RegressionScanError::LeaseLost(lease.id().to_owned()))?;
+    batches::stamp_chain(
+        &mut *tx,
+        &args.batch_id,
+        batches::ChainStage::RegressionScan,
+    )
+    .await?;
     tx.commit().await?;
     if let Some(notifier) = config.notifier.as_deref() {
         for alert in &written {

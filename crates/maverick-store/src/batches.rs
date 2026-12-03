@@ -6,6 +6,8 @@
 use chrono::{DateTime, Utc};
 use sqlx::{Connection, PgConnection, PgExecutor};
 
+use crate::Decimal;
+
 /// A `batches` row.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Batch {
@@ -20,6 +22,22 @@ pub struct Batch {
     pub completed_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    pub started_at: Option<DateTime<Utc>>,
+    pub cells_planned: i32,
+    pub cells_skipped: i32,
+    pub runs_ok: i32,
+    pub runs_failed: i32,
+    pub runs_timeout: i32,
+    pub runs_parse_failure: i32,
+    pub projected_usd: Option<Decimal>,
+    pub actual_usd: Decimal,
+    pub judge_usd: Decimal,
+    pub refusal_reason: Option<String>,
+    pub rebuilt_at: Option<DateTime<Utc>>,
+    pub regression_scanned_at: Option<DateTime<Utc>>,
+    pub calibrated_at: Option<DateTime<Utc>>,
+    pub drift_reported_at: Option<DateTime<Utc>>,
+    pub exported_at: Option<DateTime<Utc>>,
 }
 
 /// What a handler asks for when it starts.
@@ -86,11 +104,15 @@ pub async fn claim_batch(
     let inserted = sqlx::query_as!(
         Batch,
         "insert into batches
-           (id, kind, batch_window, status, lease_owner, lease_expires_at, heartbeat_at, attempt)
-         values ($1, $2, $3, 'running', $4, now() + make_interval(secs => $5), now(), 1)
+           (id, kind, batch_window, status, lease_owner, lease_expires_at, heartbeat_at, attempt, started_at)
+         values ($1, $2, $3, 'running', $4, now() + make_interval(secs => $5), now(), 1, now())
          on conflict do nothing
          returning id, kind, batch_window, status, lease_owner, lease_expires_at,
-                   heartbeat_at, attempt, completed_at, created_at, updated_at",
+                   heartbeat_at, attempt, completed_at, created_at, updated_at,
+                   started_at, cells_planned, cells_skipped, runs_ok, runs_failed,
+                   runs_timeout, runs_parse_failure, projected_usd, actual_usd, judge_usd,
+                   refusal_reason, rebuilt_at, regression_scanned_at, calibrated_at,
+                   drift_reported_at, exported_at",
         claim.id,
         claim.kind,
         claim.batch_window,
@@ -107,7 +129,11 @@ pub async fn claim_batch(
     let row = sqlx::query_as!(
         Batch,
         "select id, kind, batch_window, status, lease_owner, lease_expires_at, heartbeat_at,
-                attempt, completed_at, created_at, updated_at
+                attempt, completed_at, created_at, updated_at,
+                   started_at, cells_planned, cells_skipped, runs_ok, runs_failed,
+                   runs_timeout, runs_parse_failure, projected_usd, actual_usd, judge_usd,
+                   refusal_reason, rebuilt_at, regression_scanned_at, calibrated_at,
+                   drift_reported_at, exported_at
          from batches
          where kind = $1 and batch_window = $2
          for update",
@@ -150,10 +176,15 @@ async fn take_over(
              lease_expires_at = now() + make_interval(secs => $3),
              heartbeat_at = now(),
              attempt = attempt + 1,
+             started_at = coalesce(started_at, now()),
              updated_at = now()
          where id = $1
          returning id, kind, batch_window, status, lease_owner, lease_expires_at,
-                   heartbeat_at, attempt, completed_at, created_at, updated_at",
+                   heartbeat_at, attempt, completed_at, created_at, updated_at,
+                   started_at, cells_planned, cells_skipped, runs_ok, runs_failed,
+                   runs_timeout, runs_parse_failure, projected_usd, actual_usd, judge_usd,
+                   refusal_reason, rebuilt_at, regression_scanned_at, calibrated_at,
+                   drift_reported_at, exported_at",
         id,
         claim.worker_id,
         claim.lease_ttl_secs
@@ -178,7 +209,11 @@ pub async fn heartbeat_batch<'e>(
              updated_at = now()
          where id = $1 and lease_owner = $2 and status = 'running'
          returning id, kind, batch_window, status, lease_owner, lease_expires_at,
-                   heartbeat_at, attempt, completed_at, created_at, updated_at",
+                   heartbeat_at, attempt, completed_at, created_at, updated_at,
+                   started_at, cells_planned, cells_skipped, runs_ok, runs_failed,
+                   runs_timeout, runs_parse_failure, projected_usd, actual_usd, judge_usd,
+                   refusal_reason, rebuilt_at, regression_scanned_at, calibrated_at,
+                   drift_reported_at, exported_at",
         id,
         worker_id,
         lease_ttl_secs
@@ -222,7 +257,11 @@ pub async fn finish_batch<'e>(
              updated_at = now()
          where id = $1 and lease_owner = $2 and status = 'running'
          returning id, kind, batch_window, status, lease_owner, lease_expires_at,
-                   heartbeat_at, attempt, completed_at, created_at, updated_at",
+                   heartbeat_at, attempt, completed_at, created_at, updated_at,
+                   started_at, cells_planned, cells_skipped, runs_ok, runs_failed,
+                   runs_timeout, runs_parse_failure, projected_usd, actual_usd, judge_usd,
+                   refusal_reason, rebuilt_at, regression_scanned_at, calibrated_at,
+                   drift_reported_at, exported_at",
         id,
         worker_id,
         end.status()
@@ -276,7 +315,11 @@ pub async fn get_batch<'e>(
     sqlx::query_as!(
         Batch,
         "select id, kind, batch_window, status, lease_owner, lease_expires_at, heartbeat_at,
-                attempt, completed_at, created_at, updated_at
+                attempt, completed_at, created_at, updated_at,
+                   started_at, cells_planned, cells_skipped, runs_ok, runs_failed,
+                   runs_timeout, runs_parse_failure, projected_usd, actual_usd, judge_usd,
+                   refusal_reason, rebuilt_at, regression_scanned_at, calibrated_at,
+                   drift_reported_at, exported_at
          from batches
          where kind = $1 and batch_window = $2",
         kind,
@@ -291,7 +334,11 @@ pub async fn get_batch_by_id<'e>(db: impl PgExecutor<'e>, id: &str) -> sqlx::Res
     sqlx::query_as!(
         Batch,
         "select id, kind, batch_window, status, lease_owner, lease_expires_at, heartbeat_at,
-                attempt, completed_at, created_at, updated_at
+                attempt, completed_at, created_at, updated_at,
+                   started_at, cells_planned, cells_skipped, runs_ok, runs_failed,
+                   runs_timeout, runs_parse_failure, projected_usd, actual_usd, judge_usd,
+                   refusal_reason, rebuilt_at, regression_scanned_at, calibrated_at,
+                   drift_reported_at, exported_at
          from batches
          where id = $1",
         id
@@ -318,4 +365,178 @@ pub async fn list_last_completed_batches<'e>(
         .into_iter()
         .map(|row| (row.kind, row.completed_at))
         .collect())
+}
+
+/// Records the planned cells and full projection under the batch lease. A resume
+/// retains the original start time, cell plan, and projection. Counts are recomputed at finish.
+pub async fn record_batch_start<'e>(
+    db: impl PgExecutor<'e>,
+    id: &str,
+    worker_id: &str,
+    cells_planned: i32,
+    projected_usd: Decimal,
+) -> sqlx::Result<Option<Batch>> {
+    sqlx::query_as!(
+        Batch,
+        "update batches set started_at = coalesce(started_at, now()),
+             cells_planned = case when projected_usd is null then $3 else cells_planned end,
+             projected_usd = coalesce(projected_usd, $4), updated_at = now()
+         where id = $1 and lease_owner = $2 and status = 'running'
+         returning id, kind, batch_window, status, lease_owner, lease_expires_at,
+                   heartbeat_at, attempt, completed_at, created_at, updated_at,
+                   started_at, cells_planned, cells_skipped, runs_ok, runs_failed,
+                   runs_timeout, runs_parse_failure, projected_usd, actual_usd, judge_usd,
+                   refusal_reason, rebuilt_at, regression_scanned_at, calibrated_at,
+                   drift_reported_at, exported_at",
+        id,
+        worker_id,
+        cells_planned,
+        projected_usd
+    )
+    .fetch_optional(db)
+    .await
+}
+
+/// Replaces totals from all persisted runs for this batch. This never adds an earlier
+/// delivery's runs twice (D10). A skipped cell has no persisted run of any status.
+/// Call in the transaction that finishes the lease, before `finish_batch`.
+pub async fn record_batch_totals<'e>(
+    db: impl PgExecutor<'e>,
+    id: &str,
+    worker_id: &str,
+    refusal_reason: Option<&str>,
+) -> sqlx::Result<Option<Batch>> {
+    sqlx::query_as!(
+        Batch,
+        "update batches set
+             runs_ok = totals.ok, runs_failed = totals.failed,
+             runs_timeout = totals.timeout, runs_parse_failure = totals.parse_failure,
+             actual_usd = totals.cost,
+             cells_skipped = greatest(0, cells_planned - totals.cells),
+             refusal_reason = coalesce($3, refusal_reason), updated_at = now()
+         from (
+             select count(*) filter (where r.status = 'ok')::int as ok,
+                    count(*) filter (where r.status = 'provider_error')::int as failed,
+                    count(*) filter (where r.status = 'timeout')::int as timeout,
+                    count(*) filter (where r.status = 'parse_failure')::int as parse_failure,
+                    coalesce(sum(r.cost), 0) as cost,
+                    count(distinct (r.model_column_id, t.capability, t.difficulty_tier))::int as cells
+             from runs r join tasks t on t.id = r.task_id where r.batch_id = $1
+         ) totals
+         where batches.id = $1 and lease_owner = $2 and batches.status = 'running'
+         returning id, kind, batch_window, status, lease_owner, lease_expires_at,
+                   heartbeat_at, attempt, completed_at, created_at, updated_at,
+                   started_at, cells_planned, cells_skipped, runs_ok, runs_failed,
+                   runs_timeout, runs_parse_failure, projected_usd, actual_usd, judge_usd,
+                   refusal_reason, rebuilt_at, regression_scanned_at, calibrated_at,
+                   drift_reported_at, exported_at",
+        id, worker_id, refusal_reason
+    ).fetch_optional(db).await
+}
+
+/// Adds the cost of one billed judge reply, even if parsing or scoring later fails.
+/// It is separate from run cost and never enters the G8 guard's actual spend query.
+pub async fn add_batch_judge_spend<'e>(
+    db: impl PgExecutor<'e>,
+    id: &str,
+    cost: Decimal,
+) -> sqlx::Result<()> {
+    sqlx::query_scalar!(
+        "update batches set judge_usd = judge_usd + $2::numeric, updated_at = now()
+         where id = $1 and $2::numeric >= 0 returning id",
+        id,
+        cost
+    )
+    .fetch_one(db)
+    .await?;
+    Ok(())
+}
+
+/// The durable follow-up stages of a benchmark batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChainStage {
+    Rebuild,
+    RegressionScan,
+    Calibration,
+    DriftReport,
+    Export,
+}
+
+impl ChainStage {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Rebuild => "rebuild",
+            Self::RegressionScan => "regression_scan",
+            Self::Calibration => "calibration",
+            Self::DriftReport => "drift_report",
+            Self::Export => "export",
+        }
+    }
+}
+
+/// Stamps the original benchmark row in the follow-up job's transaction. The first
+/// successful stamp is retained on retries. Returns false for a missing parent row.
+pub async fn stamp_chain<'e>(
+    db: impl PgExecutor<'e>,
+    id: &str,
+    stage: ChainStage,
+) -> sqlx::Result<bool> {
+    let result = sqlx::query!(
+        "update batches set
+             rebuilt_at = case when $2 = 'rebuild' then coalesce(rebuilt_at, now()) else rebuilt_at end,
+             regression_scanned_at = case when $2 = 'regression_scan' then coalesce(regression_scanned_at, now()) else regression_scanned_at end,
+             calibrated_at = case when $2 = 'calibration' then coalesce(calibrated_at, now()) else calibrated_at end,
+             drift_reported_at = case when $2 = 'drift_report' then coalesce(drift_reported_at, now()) else drift_reported_at end,
+             exported_at = case when $2 = 'export' then coalesce(exported_at, now()) else exported_at end,
+             updated_at = now()
+         where id = $1", id, stage.as_str()
+    ).execute(db).await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// The keyset position after the last row of a page, ordered by creation time and id.
+#[derive(Debug, Clone)]
+pub struct BatchCursor {
+    pub created_at: DateTime<Utc>,
+    pub id: String,
+}
+
+/// Store filters. The API validates the page limit and wraps the keyset in an opaque,
+/// endpoint-specific cursor, as on the history endpoints (docs/api.md).
+#[derive(Debug, Clone, Copy)]
+pub struct BatchPageQuery<'a> {
+    /// Empty means every kind or status.
+    pub kind: &'a str,
+    pub status: &'a str,
+    pub since: Option<DateTime<Utc>>,
+    pub cursor: Option<&'a BatchCursor>,
+    pub page_limit: i32,
+}
+
+/// Lists newest first. Callers request limit + 1 to discover the next page.
+pub async fn list_batches<'e>(
+    db: impl PgExecutor<'e>,
+    query: &BatchPageQuery<'_>,
+) -> sqlx::Result<Vec<Batch>> {
+    sqlx::query_as!(
+        Batch,
+        "select id, kind, batch_window, status, lease_owner, lease_expires_at,
+                heartbeat_at, attempt, completed_at, created_at, updated_at,
+                started_at, cells_planned, cells_skipped, runs_ok, runs_failed,
+                runs_timeout, runs_parse_failure, projected_usd, actual_usd, judge_usd,
+                refusal_reason, rebuilt_at, regression_scanned_at, calibrated_at,
+                drift_reported_at, exported_at
+         from batches where ($1 = '' or kind = $1) and ($2 = '' or status = $2)
+           and ($3::timestamptz is null or created_at >= $3)
+           and ($4::timestamptz is null or (created_at, id) < ($4, $5))
+         order by created_at desc, id desc limit $6",
+        query.kind,
+        query.status,
+        query.since,
+        query.cursor.map(|c| c.created_at),
+        query.cursor.map(|c| c.id.as_str()),
+        i64::from(query.page_limit)
+    )
+    .fetch_all(db)
+    .await
 }

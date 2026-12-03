@@ -31,17 +31,17 @@ use maverick_api::{
 };
 use maverick_config::{Config, Role};
 use maverick_domain::gofmt::quote;
-use maverick_domain::graders::judge_rubric::{FamilyResolver, JudgeClient, JudgeRequest};
+use maverick_domain::graders::judge_rubric::{FamilyResolver, JudgeClient};
 use maverick_domain::graders::{
     BoxError, BoxFuture, GoldenAnswer, JsonSchema, KeyFacts, Registry, RuleScan,
 };
 use maverick_jobs::JobClient;
 use maverick_jobs::worker::{self, RunningWorker, WorkerDeps};
+use maverick_providers::ProviderClient;
 use maverick_providers::anthropic::AnthropicClient;
 use maverick_providers::google::GoogleClient;
 use maverick_providers::models::ModelLister;
 use maverick_providers::openai::OpenAiClient;
-use maverick_providers::{CompletionRequest, ProviderClient};
 use maverick_runner::Clients;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{Connection, PgConnection, PgPool};
@@ -773,28 +773,6 @@ fn built_clients(config: &Config) -> Vec<(&'static str, BuiltClient)> {
         .collect()
 }
 
-/// A provider client as a judge: a plain text completion with no settings.
-struct ProviderJudge(Arc<dyn ProviderClient>);
-
-impl JudgeClient for ProviderJudge {
-    fn complete<'a>(&'a self, request: JudgeRequest) -> BoxFuture<'a, Result<String, BoxError>> {
-        Box::pin(async move {
-            let response = self
-                .0
-                .complete(CompletionRequest {
-                    model: request.model,
-                    system: request.system,
-                    prompt: request.prompt,
-                    temperature: request.temperature,
-                    max_tokens: request.max_tokens,
-                    settings: serde_json::Map::new(),
-                })
-                .await?;
-            Ok(response.text)
-        })
-    }
-}
-
 /// The judged column's family: its provider in the catalog.
 struct StoreFamilies(PgPool);
 
@@ -834,7 +812,11 @@ async fn grader_registry(
         .map(|(name, client)| {
             (
                 (*name).to_owned(),
-                Arc::new(ProviderJudge(Arc::clone(client))) as Arc<dyn JudgeClient>,
+                Arc::new(maverick_jobs::batch::ProviderJudge {
+                    pool: pool.clone(),
+                    client: Arc::clone(client),
+                    provider: (*name).to_owned(),
+                }) as Arc<dyn JudgeClient>,
             )
         })
         .collect();
@@ -928,6 +910,7 @@ async fn accept(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use maverick_providers::CompletionRequest;
 
     #[test]
     fn go_style_addresses_bind_every_interface() {

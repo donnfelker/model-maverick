@@ -102,6 +102,14 @@ async fn public_export_excludes_corpus_and_populated_tenant_data_and_retries_imm
           ('public-column','coding',1,'quality',0.2,0,1,false,'public-matrix','2026-09-24'),
           ('public-column','coding',1,'quality',0.3,0,1,false,'public-matrix','2026-10-25'),
           ('public-column','coding',2,'quality',0.4,0,1,false,'other-matrix','2026-10-24');").execute(&pool).await.unwrap();
+    sqlx::raw_sql(
+        "insert into batches (id,kind,batch_window,status) values
+        ('batch-private-canary','nightly_smoke','2026-10-24','completed'),
+        ('rebuild-private-canary','aggregate_rebuild','batch-private-canary','completed');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let dir = Dir::new();
     let key = SigningKey::from_bytes(&[23; 32]);
     let keypath = dir.0.join("runtime-key.pem");
@@ -121,6 +129,10 @@ async fn public_export_excludes_corpus_and_populated_tenant_data_and_retries_imm
         rebuild_id: "rebuild-private-canary".into(),
     };
     let entry = matrix_export(&pool, &args, &config).await.unwrap();
+    let exported = maverick_store::batches::get_batch_by_id(&pool, "batch-private-canary")
+        .await
+        .unwrap();
+    assert!(exported.exported_at.is_some());
     let bytes = fs::read(config.directory.join(&entry.file)).unwrap();
     let bundle = verify(
         &bytes,

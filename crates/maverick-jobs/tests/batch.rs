@@ -263,6 +263,244 @@ async fn ran(pool: &PgPool, job: &JobArgs, config: &BatchConfig) -> BatchOutput 
     }
 }
 
+#[tokio::test]
+async fn a_full_fake_night_records_the_ledger_and_chain_progress() {
+    use maverick_jobs::predictions::{CalibrationConfig, calibration_score, lock_night};
+    use maverick_jobs::regression_scan::{RegressionScanConfig, regression_scan};
+    use maverick_store::{Decimal, batches};
+
+    let Some(db) = maverick_testdb::database(&SCHEMA).await else {
+        return;
+    };
+    let pool = db.pool().await;
+    seed_smoke(&pool).await;
+    let counter = Arc::new(Counter::default());
+    let config = config(fake_answers(&[]), SpendCaps::default(), &counter);
+    let night = "2030-12-02";
+    let mut conn = pool.acquire().await.unwrap();
+    lock_night(
+        &pool,
+        &mut conn,
+        chrono::NaiveDate::from_ymd_opt(2030, 12, 2).unwrap(),
+        "0 4 * * 0",
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    let out = ran(&pool, &smoke(night), &config).await;
+    let row = batches::get_batch_by_id(&pool, &out.batch_id)
+        .await
+        .unwrap();
+    assert_eq!(row.status, "completed");
+    assert!(row.started_at.unwrap() <= row.completed_at.unwrap());
+    assert_eq!((row.cells_planned, row.cells_skipped), (5, 0));
+    assert_eq!(
+        (
+            row.runs_ok,
+            row.runs_failed,
+            row.runs_timeout,
+            row.runs_parse_failure
+        ),
+        (15, 0, 0, 0)
+    );
+    // Each run costs (100 * $3 + 10 * $15) / 1,000,000 = $0.000450.
+    assert_eq!(row.actual_usd, Decimal::new(6750, 6));
+    assert_eq!(row.judge_usd, Decimal::ZERO);
+    assert!(row.projected_usd.unwrap() > row.actual_usd);
+    assert!(row.refusal_reason.is_none() && row.rebuilt_at.is_none());
+    let args = BatchFollowupArgs {
+        night: night.into(),
+        batch_id: out.batch_id.clone(),
+    };
+    aggregate_rebuild(&pool, &args, &rebuild_config(), "worker-test")
+        .await
+        .unwrap();
+    regression_scan(
+        &pool,
+        &args,
+        &RegressionScanConfig {
+            alpha: 0.3,
+            lease: lease(),
+            notifier: None,
+        },
+        "worker-test",
+    )
+    .await
+    .unwrap();
+    calibration_score(
+        &pool,
+        &args,
+        &CalibrationConfig { lease: lease() },
+        "worker-test",
+    )
+    .await
+    .unwrap();
+    let row = batches::get_batch_by_id(&pool, &out.batch_id)
+        .await
+        .unwrap();
+    assert!(
+        row.rebuilt_at.is_some()
+            && row.regression_scanned_at.is_some()
+            && row.calibrated_at.is_some()
+    );
+    assert!(row.drift_reported_at.is_none() && row.exported_at.is_none());
+    assert!(matches!(
+        run_batch(
+            &pool,
+            &smoke(night),
+            &config,
+            "worker-test",
+            &Cancellation::new()
+        )
+        .await
+        .unwrap(),
+        BatchOutcome::AlreadyFinished
+    ));
+    let retry = batches::get_batch_by_id(&pool, &out.batch_id)
+        .await
+        .unwrap();
+    assert_eq!(retry, row);
+    pool.close().await;
+    db.close().await;
+}
+
+/// The production adapter counts both order-swapped replies and malformed replies.
+#[tokio::test]
+async fn billed_judge_replies_are_recorded_before_parsing_and_keep_g8_spend_separate() {
+    use maverick_jobs::batch::ProviderJudge;
+    use maverick_providers::{CompletionRequest, CompletionResponse, ProviderFuture};
+    use maverick_store::{Decimal, batches};
+
+    struct JudgeProvider {
+        calls: AtomicUsize,
+        malformed: bool,
+    }
+    impl maverick_providers::ProviderClient for JudgeProvider {
+        fn complete<'a>(&'a self, _: CompletionRequest) -> ProviderFuture<'a> {
+            Box::pin(async move {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                Ok(CompletionResponse {
+                    text: if self.malformed {
+                        "public invalid reply".into()
+                    } else {
+                        r#"{"scores":{"style":0.8}}"#.into()
+                    },
+                    tokens_in: 100,
+                    tokens_out: 10,
+                })
+            })
+        }
+    }
+    for malformed in [false, true] {
+        let Some(db) = maverick_testdb::database(&SCHEMA).await else {
+            return;
+        };
+        let pool = db.pool().await;
+        let (mut config, _, _) = judge_setup(&pool, false).await;
+        seed_column(
+            &pool,
+            "col_judge_price",
+            "google",
+            "public-judge",
+            "retired",
+        )
+        .await;
+        let provider = Arc::new(JudgeProvider {
+            calls: AtomicUsize::new(0),
+            malformed,
+        });
+        let client: Arc<dyn JudgeClient> = Arc::new(ProviderJudge {
+            pool: pool.clone(),
+            client: provider.clone(),
+            provider: "google".into(),
+        });
+        let members = vec![
+            Judge {
+                reference: "public-judge/direct".into(),
+                family: "google".into(),
+                model: "public-judge".into(),
+                client: Some(client),
+            },
+            Judge {
+                reference: "other/direct".into(),
+                family: "openai".into(),
+                model: "other".into(),
+                client: Some(Arc::new(AlternatingJudge {
+                    calls: AtomicUsize::new(0),
+                    fail: false,
+                })),
+            },
+        ];
+        let mut registry = registry();
+        registry.must_register(Arc::new(
+            JudgeRubric::new(
+                members,
+                Some(Arc::new(Families(HashMap::from([(
+                    "col_judged".into(),
+                    "anthropic".into(),
+                )])))),
+            )
+            .unwrap(),
+        ));
+        config.graders = Arc::new(registry);
+        // A failed finish rolls back totals and completion, but paid judge usage
+        // remains. The retry skips saved scores and does not charge those calls twice.
+        sqlx::query("alter schema graphile_worker rename to graphile_worker_gone")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(
+            run_batch(
+                &pool,
+                &smoke("2030-12-03"),
+                &config,
+                "worker-test",
+                &Cancellation::new()
+            )
+            .await
+            .is_err()
+        );
+        let paid = batches::get_batch(&pool, "nightly_smoke", "2030-12-03")
+            .await
+            .unwrap();
+        assert_eq!(paid.status, "running");
+        assert!(paid.judge_usd > Decimal::ZERO);
+        assert_eq!(
+            paid.actual_usd,
+            Decimal::ZERO,
+            "completion transaction rolled back"
+        );
+        sqlx::query("alter schema graphile_worker_gone rename to graphile_worker")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let out = ran(&pool, &smoke("2030-12-03"), &config).await;
+        let row = batches::get_batch_by_id(&pool, &out.batch_id)
+            .await
+            .unwrap();
+        let calls = if malformed { 3 } else { 6 };
+        assert_eq!(provider.calls.load(Ordering::SeqCst), calls);
+        assert_eq!(row.judge_usd, Decimal::new(450 * calls as i64, 6));
+        assert_eq!(row.judge_usd, paid.judge_usd);
+
+        assert_eq!(row.actual_usd, Decimal::new(270, 6));
+        assert_eq!(row.runs_ok, 3);
+        assert_eq!(
+            measurement::sum_run_cost_between(
+                &pool,
+                chrono::DateTime::UNIX_EPOCH,
+                chrono::Utc::now() + chrono::Days::new(1)
+            )
+            .await
+            .unwrap(),
+            row.actual_usd
+        );
+        pool.close().await;
+        db.close().await;
+    }
+}
+
 async fn count(pool: &PgPool, sql: &'static str) -> i64 {
     sqlx::query_scalar::<_, i64>(sql)
         .fetch_one(pool)
@@ -774,6 +1012,14 @@ async fn failure_tail_commits_with_the_outcome() {
     let runs_before = count(&pool, "select count(*) from runs").await;
     let scores_before = count(&pool, "select count(*) from scores").await;
     assert_eq!(runs_before, 15);
+    let before = maverick_store::batches::get_batch(&pool, "nightly_smoke", "2030-08-01")
+        .await
+        .unwrap();
+    assert_eq!(
+        before.runs_ok, 0,
+        "the rolled-back completion did not publish totals"
+    );
+    assert_eq!(before.actual_usd, maverick_store::Decimal::ZERO);
     sqlx::query("alter schema graphile_worker_gone rename to graphile_worker")
         .execute(&pool)
         .await
@@ -793,6 +1039,17 @@ async fn failure_tail_commits_with_the_outcome() {
     );
     assert_eq!((out.planned_runs, out.completed_runs), (15, 12));
     assert_eq!(out.graded_runs, 12);
+    let ledger = maverick_store::batches::get_batch_by_id(&pool, &out.batch_id)
+        .await
+        .unwrap();
+    assert_eq!((ledger.runs_ok, ledger.runs_failed), (12, 3));
+    assert_eq!(
+        ledger.cells_skipped, 0,
+        "failed runs still attempted their cell"
+    );
+    assert_eq!(ledger.actual_usd, maverick_store::Decimal::new(5400, 6));
+    assert_eq!(ledger.started_at, before.started_at);
+
     let failures = alerts(&pool, "job_failure").await;
     assert_eq!(failures.len(), 1);
     let (severity, subject, message) = &failures[0];
@@ -948,6 +1205,13 @@ async fn resumed_batch_projects_only_its_remaining_runs() {
         .await,
         1
     );
+
+    let ledger = maverick_store::batches::get_batch_by_id(&pool, &batch_id)
+        .await
+        .unwrap();
+    assert_eq!(ledger.runs_ok, 15);
+    assert_eq!(ledger.actual_usd, maverick_store::Decimal::new(47700, 6));
+    assert_eq!((ledger.cells_planned, ledger.cells_skipped), (5, 0));
     let chained = queued(&pool).await;
     assert_eq!(chained.len(), 1);
     assert_eq!(chained[0].0, "aggregate_rebuild");

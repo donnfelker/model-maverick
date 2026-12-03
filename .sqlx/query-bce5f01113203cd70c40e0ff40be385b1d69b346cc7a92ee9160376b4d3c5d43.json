@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update batches set\n             rebuilt_at = case when $2 = 'rebuild' then coalesce(rebuilt_at, now()) else rebuilt_at end,\n             regression_scanned_at = case when $2 = 'regression_scan' then coalesce(regression_scanned_at, now()) else regression_scanned_at end,\n             calibrated_at = case when $2 = 'calibration' then coalesce(calibrated_at, now()) else calibrated_at end,\n             drift_reported_at = case when $2 = 'drift_report' then coalesce(drift_reported_at, now()) else drift_reported_at end,\n             exported_at = case when $2 = 'export' then coalesce(exported_at, now()) else exported_at end,\n             updated_at = now()\n         where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bce5f01113203cd70c40e0ff40be385b1d69b346cc7a92ee9160376b4d3c5d43"
+}

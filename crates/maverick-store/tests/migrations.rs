@@ -53,6 +53,23 @@ const ADDED: &[&str] = &[
     "index batches_pkey CREATE UNIQUE INDEX batches_pkey ON public.batches USING btree (id)",
     "index batches_kind_batch_window_key CREATE UNIQUE INDEX batches_kind_batch_window_key \
      ON public.batches USING btree (kind, batch_window)",
+    // 0013_batch_ledger.sql
+    "column batches.started_at timestamp with time zone null",
+    "column batches.cells_planned integer not null default 0",
+    "column batches.cells_skipped integer not null default 0",
+    "column batches.runs_ok integer not null default 0",
+    "column batches.runs_failed integer not null default 0",
+    "column batches.runs_timeout integer not null default 0",
+    "column batches.runs_parse_failure integer not null default 0",
+    "column batches.projected_usd numeric(12,6) null",
+    "column batches.actual_usd numeric(12,6) not null default 0",
+    "column batches.judge_usd numeric(12,6) not null default 0",
+    "column batches.refusal_reason text null",
+    "column batches.rebuilt_at timestamp with time zone null",
+    "column batches.regression_scanned_at timestamp with time zone null",
+    "column batches.calibrated_at timestamp with time zone null",
+    "column batches.drift_reported_at timestamp with time zone null",
+    "column batches.exported_at timestamp with time zone null",
     // 0003_model_columns_retention.sql
     "column model_columns.retention_mode text not null default 'unknown'::text",
     "column model_columns.retention_verified_at timestamp with time zone null",

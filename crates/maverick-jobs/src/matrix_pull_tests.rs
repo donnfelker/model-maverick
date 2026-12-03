@@ -223,7 +223,8 @@ async fn hash_signature_schema_identity_and_size_refusals_preserve_the_database(
         mirror.pull(&pool).await,
         Err(PullError::Bundle(_))
     ));
-    let bad = mirror.add(26, 13, test_keys::CURRENT);
+    let future_schema = MIGRATOR.iter().map(|m| m.version).max().unwrap() + 1;
+    let bad = mirror.add(26, future_schema, test_keys::CURRENT);
     mirror.index(&[bad]);
     assert!(matches!(
         mirror.pull(&pool).await,

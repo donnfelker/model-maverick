@@ -1,0 +1,342 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update batches\n         set status = $3,\n             completed_at = now(),\n             lease_owner = null,\n             lease_expires_at = null,\n             updated_at = now()\n         where id = $1 and lease_owner = $2 and status = 'running'\n         returning id, kind, batch_window, status, lease_owner, lease_expires_at,\n                   heartbeat_at, attempt, completed_at, created_at, updated_at,\n                   started_at, cells_planned, cells_skipped, runs_ok, runs_failed,\n                   runs_timeout, runs_parse_failure, projected_usd, actual_usd, judge_usd,\n                   refusal_reason, rebuilt_at, regression_scanned_at, calibrated_at,\n                   drift_reported_at, exported_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "batch_window",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "batch_window"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "lease_owner",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "lease_owner"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "lease_expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "lease_expires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "heartbeat_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "heartbeat_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "completed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "completed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "started_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "started_at"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "cells_planned",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "cells_planned"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "cells_skipped",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "cells_skipped"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "runs_ok",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "runs_ok"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "runs_failed",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "runs_failed"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "runs_timeout",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "runs_timeout"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "runs_parse_failure",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "runs_parse_failure"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "projected_usd",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "projected_usd"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "actual_usd",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "actual_usd"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "judge_usd",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "judge_usd"
+          }
+        }
+      },
+      {
+        "ordinal": 21,
+        "name": "refusal_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "refusal_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 22,
+        "name": "rebuilt_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "rebuilt_at"
+          }
+        }
+      },
+      {
+        "ordinal": 23,
+        "name": "regression_scanned_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "regression_scanned_at"
+          }
+        }
+      },
+      {
+        "ordinal": 24,
+        "name": "calibrated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "calibrated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 25,
+        "name": "drift_reported_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "drift_reported_at"
+          }
+        }
+      },
+      {
+        "ordinal": 26,
+        "name": "exported_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "exported_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "8d5cce5be48e2e0e2f27010dab37bc94e4783a075a470e4fd93eaa0c6438818a"
+}

@@ -384,6 +384,7 @@ pub async fn calibration_score(
     batches::finish_batch(&mut *tx, lease.id(), lease.worker_id(), BatchEnd::Completed)
         .await?
         .ok_or_else(|| CalibrationError::LeaseLost(lease.id().to_owned()))?;
+    batches::stamp_chain(&mut *tx, &args.batch_id, batches::ChainStage::Calibration).await?;
     tx.commit().await?;
     tracing::info!(
         batch_id = %output.batch_id,

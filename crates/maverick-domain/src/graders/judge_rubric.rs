@@ -45,6 +45,17 @@ pub struct JudgeRequest {
 /// Calls a judge model and returns its reply text.
 pub trait JudgeClient: Send + Sync {
     fn complete<'a>(&'a self, request: JudgeRequest) -> BoxFuture<'a, Result<String, BoxError>>;
+
+    /// A billed judge call for a persisted run. Clients that account for usage can
+    /// record it before the reply is parsed, including a reply that fails grading.
+    fn complete_for_run<'a>(
+        &'a self,
+        request: JudgeRequest,
+        _run_id: &'a str,
+        _judge_reference: &'a str,
+    ) -> BoxFuture<'a, Result<String, BoxError>> {
+        self.complete(request)
+    }
 }
 
 /// Resolves a model column to its family (its provider).
@@ -330,7 +341,15 @@ impl JudgeRubric {
             };
             let at = |e: String| format!("judge_rubric: judge {} call {n}/2: {e}", judge.reference);
             let reply = client
-                .complete(request)
+                .complete_for_run(
+                    request,
+                    input
+                        .run
+                        .expect("graded column requires a run")
+                        .run_id
+                        .as_str(),
+                    &judge.reference,
+                )
                 .await
                 .map_err(|e| at(e.to_string()))?;
             let scores = parse_scores(&reply, &spec.rubric).map_err(at)?;

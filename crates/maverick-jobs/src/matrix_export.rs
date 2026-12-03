@@ -76,7 +76,7 @@ pub async fn matrix_export(
         files: BTreeMap::new(),
     };
     let config = config.clone();
-    tokio::task::spawn_blocking(move || {
+    let entry = tokio::task::spawn_blocking(move || {
         let result = (|| {
             let keys = SigningKeys::from_files(&config.signing_files)?;
             let bytes = maverick_bundle::build(manifest, &matrix, &keys)?;
@@ -92,7 +92,17 @@ pub async fn matrix_export(
     })
     .await
     .map_err(|_| ExportError::Publisher)?
-    .map_err(Into::into)
+    .map_err(ExportError::Bundle)?;
+    let mut tx = pool.begin().await?;
+    let rebuild = maverick_store::batches::get_batch_by_id(&mut *tx, &args.rebuild_id).await?;
+    maverick_store::batches::stamp_chain(
+        &mut *tx,
+        &rebuild.batch_window,
+        maverick_store::batches::ChainStage::Export,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(entry)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

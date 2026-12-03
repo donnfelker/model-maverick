@@ -14,12 +14,15 @@ use std::sync::Arc;
 use chrono::NaiveDate;
 use graphile_worker::{IntoTaskHandlerResult, TaskHandler, WorkerContext};
 use maverick_alerts::{AlertError, AlertKind, AlertNotifier, Severity, write_alert};
+use maverick_domain::graders::judge_rubric::{JudgeClient, JudgeRequest};
 use maverick_domain::graders::{
     GradeInput, GradeTask, GraderKind, Registry, RunMeta, parse_envelope,
 };
+use maverick_domain::pricing::{cost, cost_numeric, parse_pricing};
 use maverick_domain::spend::{
     Projection, SpendCaps, SpendColumn, SpendDecision, SpendTask, project_spend,
 };
+use maverick_providers::{CompletionRequest, ProviderClient};
 use maverick_runner::{
     Batch, BatchColumn, BatchTask, Cancellation, Clients, RunKey, RunRow, RunSink, Runner,
     RunnerConfig, SinkFuture,
@@ -148,6 +151,82 @@ pub enum BatchError {
 /// `InsertRun` through the store, one row per repeat.
 #[derive(Clone, Debug)]
 pub struct PgRunSink(pub PgPool);
+
+/// A provider judge that records billed reply usage against the benchmark's ledger.
+/// This adapter persists the cost only. Reply text stays in memory here.
+pub struct ProviderJudge {
+    pub pool: PgPool,
+    pub client: Arc<dyn ProviderClient>,
+    pub provider: String,
+}
+
+impl ProviderJudge {
+    async fn reply(
+        &self,
+        request: JudgeRequest,
+    ) -> Result<maverick_providers::CompletionResponse, maverick_domain::graders::BoxError> {
+        Ok(self
+            .client
+            .complete(CompletionRequest {
+                model: request.model,
+                system: request.system,
+                prompt: request.prompt,
+                temperature: request.temperature,
+                max_tokens: request.max_tokens,
+                settings: serde_json::Map::new(),
+            })
+            .await?)
+    }
+}
+
+impl JudgeClient for ProviderJudge {
+    fn complete<'a>(
+        &'a self,
+        request: JudgeRequest,
+    ) -> maverick_domain::graders::BoxFuture<'a, Result<String, maverick_domain::graders::BoxError>>
+    {
+        Box::pin(async move { Ok(self.reply(request).await?.text) })
+    }
+
+    fn complete_for_run<'a>(
+        &'a self,
+        request: JudgeRequest,
+        run_id: &'a str,
+        judge_reference: &'a str,
+    ) -> maverick_domain::graders::BoxFuture<'a, Result<String, maverick_domain::graders::BoxError>>
+    {
+        Box::pin(async move {
+            let run = measurement::get_run(&self.pool, run_id).await?;
+            let (_, endpoint) = judge_reference
+                .rsplit_once('/')
+                .ok_or("invalid judge reference")?;
+            let column = catalog::list_model_columns(&self.pool)
+                .await?
+                .into_iter()
+                .find(|c| {
+                    c.provider == self.provider
+                        && c.model_id == request.model
+                        && c.endpoint == endpoint
+                })
+                .ok_or("judge pricing snapshot is missing")?;
+            // Read the snapshot before the call. A later price sync cannot restate it.
+            let pricing = parse_pricing(column.pricing.get())?;
+            let reply = self.reply(request).await?;
+            let amount = cost(
+                i64::try_from(reply.tokens_in)?,
+                i64::try_from(reply.tokens_out)?,
+                &pricing,
+            );
+            batches::add_batch_judge_spend(
+                &self.pool,
+                &run.batch_id,
+                Decimal::from_str(&cost_numeric(amount))?,
+            )
+            .await?;
+            Ok(reply.text)
+        })
+    }
+}
 
 impl RunSink for PgRunSink {
     fn insert_run<'a>(&'a self, row: &'a RunRow) -> SinkFuture<'a> {
@@ -622,6 +701,31 @@ pub async fn run_batch(
     let groups = composition.groups(kind);
     let repeats = config.repeats();
     let projection = project(&groups, repeats)?;
+    let cells: HashSet<(&str, &str, i16)> = groups
+        .iter()
+        .flat_map(|group| {
+            group.columns.iter().flat_map(|column| {
+                group.tasks.iter().map(move |task| {
+                    (
+                        column.id.as_str(),
+                        task.capability.as_str(),
+                        task.difficulty_tier,
+                    )
+                })
+            })
+        })
+        .collect();
+    batches::record_batch_start(
+        pool,
+        &batch_id,
+        lease.worker_id(),
+        i32::try_from(cells.len())
+            .map_err(|_| BatchError::Projection("too many planned cells".to_owned()))?,
+        Decimal::from_str(&cost_numeric(projection.projected_usd))
+            .map_err(|e| BatchError::Projection(e.to_string()))?,
+    )
+    .await?
+    .ok_or_else(|| BatchError::LeaseLost(batch_id.clone()))?;
     let mut output = BatchOutput {
         projected_usd: projection.projected_usd,
         planned_runs: projection.runs,
@@ -630,7 +734,14 @@ pub async fn run_batch(
 
     if projection.runs == 0 {
         tracing::info!(job = kind.as_str(), night = %night, "batch has nothing to run");
-        lease.finish(pool, BatchEnd::Completed).await?;
+        let mut tx = pool.begin().await?;
+        batches::record_batch_totals(&mut *tx, &batch_id, lease.worker_id(), None)
+            .await?
+            .ok_or_else(|| BatchError::LeaseLost(batch_id.clone()))?;
+        batches::finish_batch(&mut *tx, &batch_id, lease.worker_id(), BatchEnd::Completed)
+            .await?
+            .ok_or_else(|| BatchError::LeaseLost(batch_id.clone()))?;
+        tx.commit().await?;
         return Ok(BatchOutcome::Ran(BatchOutput {
             completion_pct: 1.0,
             ..BatchOutput::default()
@@ -661,7 +772,19 @@ pub async fn run_batch(
     if remaining.runs > 0 {
         let spend = check_spend(pool, notifier, kind, night, &remaining, config.caps).await?;
         if !spend.allowed {
-            lease.finish(pool, BatchEnd::Skipped).await?;
+            let mut tx = pool.begin().await?;
+            batches::record_batch_totals(
+                &mut *tx,
+                &batch_id,
+                lease.worker_id(),
+                Some("spend_refusal"),
+            )
+            .await?
+            .ok_or_else(|| BatchError::LeaseLost(batch_id.clone()))?;
+            batches::finish_batch(&mut *tx, &batch_id, lease.worker_id(), BatchEnd::Skipped)
+                .await?
+                .ok_or_else(|| BatchError::LeaseLost(batch_id.clone()))?;
+            tx.commit().await?;
             output.refused = true;
             return Ok(BatchOutcome::Ran(output));
         }
@@ -745,6 +868,9 @@ pub async fn run_batch(
 
     // The failure tail and the outcome commit together (D11).
     let mut tx = pool.begin().await?;
+    batches::record_batch_totals(&mut *tx, &batch_id, lease.worker_id(), None)
+        .await?
+        .ok_or_else(|| BatchError::LeaseLost(batch_id.clone()))?;
     batches::finish_batch(&mut *tx, &batch_id, lease.worker_id(), BatchEnd::Completed)
         .await?
         .ok_or_else(|| BatchError::LeaseLost(batch_id.clone()))?;

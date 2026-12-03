@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update batches set judge_usd = judge_usd + $2::numeric, updated_at = now()\n         where id = $1 and $2::numeric >= 0 returning id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Numeric"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6ab6dc6bbf451e7724d8daf7d54849cb8a33c1488e3c515d643dcc99313e245a"
+}

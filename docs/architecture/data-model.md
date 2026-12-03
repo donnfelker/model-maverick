@@ -19,6 +19,8 @@ Migrations live in `crates/maverick-store/migrations/` and run in order through 
 | `0009_tenant_constraints_telemetry_opt_out.sql` | The telemetry opt-out flag (D39). |
 | `0010_conversation_affinity.sql` | The `conversation_affinity` table, `tenant_constraints.affinity_cost_aware`, and the `recommendations.affinity` trace block (D44). |
 
+| `0013_batch_ledger.sql` | Batch run counts, spend, refusals, and chain timestamps. |
+
 `maverick migrate` runs these, then runs `graphile_worker`'s own migrations on the same database.
 
 ## The main tables
@@ -55,6 +57,20 @@ Migrations live in `crates/maverick-store/migrations/` and run in order through 
 - `classifier_usage`: the daily per-tenant classifier quota and spend counters.
 - `capture_windows`, `debug_captures`, `capture_access_log`: the debug-capture subsystem, with AES-256-GCM ciphertext, a key version, and an access audit trail.
 - `alerts`: operator alerts (kind, severity, subject, message, acknowledged-at).
+
+The nightly smoke and weekly sweep rows carry the measurement ledger. Other job kinds keep their lease metadata and default counters. The ledger adds these fields to the lease row:
+
+| Fields | Meaning |
+|---|---|
+| `started_at` | First claim or recorded start. A takeover retains it. Older rows may have no value. |
+| `cells_planned`, `cells_skipped` | Distinct (column, capability, tier) cells in the first composition, and planned cells with no persisted run. Any run status counts as an attempted cell. |
+| `runs_ok`, `runs_failed`, `runs_timeout`, `runs_parse_failure` | Counts of persisted runs with status `ok`, `provider_error`, `timeout`, and `parse_failure`. A resume recomputes them from the whole batch. |
+| `projected_usd`, `actual_usd` | Full batch projection and sum of `runs.cost`, in USD with six decimal places. The first projection survives a retry. Older rows have no projection. |
+| `judge_usd` | Sum of returned judge token usage priced with the catalog snapshot read before each call. A malformed judge reply still counts. A provider error with no usage has no known cost. This field is separate from the G8 cap calculation. |
+| `refusal_reason` | `spend_refusal` when the guard refuses the batch. The window is `skipped`. |
+| `rebuilt_at`, `regression_scanned_at`, `calibrated_at`, `drift_reported_at`, `exported_at` | First successful completion of each follow-up on the original benchmark row. Database stages stamp in their result transaction. Export stamps after immutable publication succeeds. Drift stamps are reserved for the drift job. |
+
+Counts and actual spend start at zero. The migration does not backfill older completed batches. Each completion transaction refreshes totals from persisted runs, so a resumed delivery cannot double count them. Judge costs accrue when replies arrive, before grading parses them. A failed grading can run again and incur another judge cost. Reads use `get_batch_by_id` or `get_batch`; `list_batches` has kind, status, and since filters and a descending `(created_at, id)` keyset for the API pagination contract.
 
 ## Compile-time checked queries and offline mode
 
