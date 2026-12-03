@@ -21,9 +21,11 @@ use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use graphile_worker::{WorkerOptions, WorkerRecoveryConfig, WorkerUtils};
+use maverick_domain::drift::DriftConfig;
 use maverick_domain::graders::{GoldenAnswer, Registry};
 use maverick_domain::spend::SpendCaps;
 use maverick_jobs::batch::{BatchConfig, BatchOutcome, NightlySmokeJob, run_batch};
+use maverick_jobs::drift_report::{DriftReportConfig, DriftReportJob};
 use maverick_jobs::predictions::{CalibrationConfig, CalibrationScoreJob};
 use maverick_jobs::rebuild::{AggregateRebuildJob, RebuildConfig};
 use maverick_jobs::regression_scan::{RegressionScanConfig, RegressionScanJob};
@@ -340,11 +342,16 @@ async fn child_worker() {
             lease: lease.clone(),
             notifier: None,
         })
+        .add_extension(DriftReportConfig {
+            drift: DriftConfig::default(),
+            lease: lease.clone(),
+        })
         .add_extension(CalibrationConfig { lease })
         .define_job::<NightlySmokeJob>()
         .define_job::<AggregateRebuildJob>()
         .define_job::<RegressionScanJob>()
         .define_job::<CalibrationScoreJob>()
+        .define_job::<DriftReportJob>()
         .init()
         .await
         .expect("worker");
@@ -508,10 +515,10 @@ impl Scenario {
                     "select count(*) from batches
                      where status = 'completed'
                        and kind in ('nightly_smoke', 'aggregate_rebuild', 'regression_scan',
-                                    'calibration_score')",
+                                    'calibration_score', 'drift_report')",
                 )
                 .await;
-            if self.queued().await == 0 && completed == 4 {
+            if self.queued().await == 0 && completed == 5 {
                 return;
             }
             if started.elapsed() > SETTLE {
@@ -555,6 +562,7 @@ impl Scenario {
             [
                 ("aggregate_rebuild", batch_id.as_str(), "completed"),
                 ("calibration_score", batch_id.as_str(), "completed"),
+                ("drift_report", batch_id.as_str(), "completed"),
                 ("nightly_smoke", NIGHT, "completed"),
                 ("regression_scan", batch_id.as_str(), "completed"),
             ]

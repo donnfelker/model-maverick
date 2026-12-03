@@ -369,11 +369,12 @@ async fn the_whole_stack_runs_as_one_system() {
                 && count(
                     &pool,
                     "select count(*) from batches where kind in
-                       ('nightly_smoke','aggregate_rebuild','regression_scan','calibration_score')
+                       ('nightly_smoke','aggregate_rebuild','regression_scan','calibration_score',
+                        'drift_report')
                        and status = 'completed'",
                 )
                 .await
-                    == 4
+                    == 5
         }
     })
     .await;
@@ -389,6 +390,7 @@ async fn the_whole_stack_runs_as_one_system() {
         "aggregate_rebuild",
         "regression_scan",
         "calibration_score",
+        "drift_report",
     ] {
         assert_eq!(
             batches.iter().filter(|(k, _, _)| k == kind).count(),

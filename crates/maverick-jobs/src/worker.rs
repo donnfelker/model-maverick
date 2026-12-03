@@ -16,6 +16,7 @@ use graphile_worker::{
     CronJobKeyMode, Crontab, IntoTaskHandlerResult, TaskHandler, WorkerContext, WorkerOptions,
 };
 use maverick_alerts::AlertNotifier;
+use maverick_domain::drift::DriftConfig;
 use maverick_domain::graders::Registry;
 use maverick_domain::spend::SpendCaps;
 use maverick_providers::models::ModelLister;
@@ -28,6 +29,7 @@ use tokio::task::JoinHandle;
 use crate::batch::{BatchConfig, NightlySmokeJob, WeeklySweepJob};
 use crate::catalog::{self, CatalogDeps, ModelsDevPriceSource, PriceSource};
 use crate::discovery::{self, DiscoveryConfig};
+use crate::drift_report::{DriftReportConfig, DriftReportJob};
 use crate::predictions::{
     CalibrationConfig, CalibrationScoreJob, PredictionLockConfig, PredictionLockJob,
 };
@@ -41,8 +43,9 @@ use crate::{
 };
 
 /// The kinds that get a cron trigger, in schedule order: every scheduled kind. The
-/// chained kinds (aggregate_rebuild, regression_scan, calibration_score) are enqueued by
-/// the jobs before them.
+/// chained kinds (aggregate_rebuild, regression_scan, calibration_score, drift_report)
+/// are enqueued by the jobs before them, and a replica's matrix import enqueues
+/// drift_report.
 pub const SCHEDULED: [JobKind; 11] = [
     JobKind::MatrixPull,
     JobKind::PredictionLock,
@@ -202,11 +205,17 @@ pub fn worker_options(
             lease: lease.clone(),
         })
         .add_extension(regression)
+        .add_extension(DriftReportConfig {
+            drift: DriftConfig::default(),
+            lease: lease.clone(),
+        })
         .add_extension(RebuildConfig::from_config(config, lease))
         .add_extension(probes)
         .add_extension(catalog)
         .add_extension(discovery)
         .add_extension(retention)
+        // Bead y7zj.3.6: both roles (a rebuild chains it, or a matrix import enqueues it).
+        .define_job::<DriftReportJob>()
         .define_job::<LatencyProbesJob>()
         .define_job::<CatalogSyncJob>()
         .define_job::<CaptureExpiryJob>()

@@ -6,6 +6,7 @@
 pub mod batch;
 pub mod catalog;
 pub mod discovery;
+pub mod drift_report;
 pub mod fold;
 pub mod matrix_export;
 pub mod matrix_pull;
@@ -60,6 +61,9 @@ pub enum JobKind {
     AggregateRebuild,
     RegressionScan,
     CalibrationScore,
+    /// Bead y7zj.3.6: the night's drift results, chained after a rebuild on the origin
+    /// and after a matrix import on a replica.
+    DriftReport,
     MatrixExport,
     MatrixPull,
     LatencyProbes,
@@ -73,13 +77,14 @@ pub enum JobKind {
 }
 
 impl JobKind {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::PredictionLock,
         Self::NightlySmoke,
         Self::WeeklySweep,
         Self::AggregateRebuild,
         Self::RegressionScan,
         Self::CalibrationScore,
+        Self::DriftReport,
         Self::MatrixExport,
         Self::MatrixPull,
         Self::LatencyProbes,
@@ -99,6 +104,7 @@ impl JobKind {
             Self::AggregateRebuild => "aggregate_rebuild",
             Self::RegressionScan => "regression_scan",
             Self::CalibrationScore => "calibration_score",
+            Self::DriftReport => "drift_report",
             Self::MatrixExport => "matrix_export",
             Self::MatrixPull => "matrix_pull",
             Self::LatencyProbes => "latency_probes",
@@ -121,6 +127,7 @@ impl JobKind {
             Self::AggregateRebuild
                 | Self::RegressionScan
                 | Self::CalibrationScore
+                | Self::DriftReport
                 | Self::MatrixExport
                 | Self::MatrixPull
                 | Self::LatencyProbes
@@ -201,6 +208,7 @@ pub enum JobArgs {
     AggregateRebuild(BatchFollowupArgs),
     RegressionScan(BatchFollowupArgs),
     CalibrationScore(BatchFollowupArgs),
+    DriftReport(drift_report::DriftReportArgs),
     MatrixExport(matrix_export::MatrixExportArgs),
     MatrixPull(HourArgs),
     LatencyProbes(HourArgs),
@@ -221,6 +229,7 @@ impl JobArgs {
             Self::AggregateRebuild(_) => JobKind::AggregateRebuild,
             Self::RegressionScan(_) => JobKind::RegressionScan,
             Self::CalibrationScore(_) => JobKind::CalibrationScore,
+            Self::DriftReport(_) => JobKind::DriftReport,
             Self::MatrixExport(_) => JobKind::MatrixExport,
             Self::MatrixPull(_) => JobKind::MatrixPull,
             Self::LatencyProbes(_) => JobKind::LatencyProbes,
@@ -236,6 +245,7 @@ impl JobArgs {
     pub fn to_value(&self) -> Value {
         match self {
             Self::MatrixExport(args) => serde_json::to_value(args).expect("export args serialize"),
+            Self::DriftReport(args) => serde_json::to_value(args).expect("drift args serialize"),
             Self::PredictionLock(args) => json!({ "night": args.night }),
             Self::NightlySmoke(args) => json!({ "night": args.night }),
             Self::WeeklySweep(args) => json!({ "week": args.week, "night": args.night }),
@@ -264,6 +274,11 @@ impl JobArgs {
             Self::MatrixExport(args) => {
                 parse_night(self.kind(), &args.night)?;
                 Ok(args.rebuild_id.clone())
+            }
+            // The origin batch, like the other chained kinds; a replica's night.
+            Self::DriftReport(args) => {
+                parse_night(self.kind(), &args.night)?;
+                Ok(args.batch_id.clone().unwrap_or_else(|| args.night.clone()))
             }
             Self::PredictionLock(args) => {
                 parse_night(self.kind(), &args.night)?;
@@ -447,7 +462,8 @@ impl JobClientConfig {
             | JobKind::CatalogSync
             | JobKind::CaptureExpiry
             | JobKind::AffinityPrune
-            | JobKind::HistoryPrune => true,
+            | JobKind::HistoryPrune
+            | JobKind::DriftReport => true,
         }
     }
 }
@@ -1163,6 +1179,7 @@ fn scheduled_args(kind: JobKind, at: DateTime<Utc>) -> JobArgs {
         JobKind::AggregateRebuild
         | JobKind::RegressionScan
         | JobKind::CalibrationScore
+        | JobKind::DriftReport
         | JobKind::MatrixExport => {
             unreachable!("chained jobs are enqueued by handlers, not by cron")
         }
@@ -1547,6 +1564,7 @@ mod tests {
         assert_eq!(JobKind::AggregateRebuild.as_str(), "aggregate_rebuild");
         assert_eq!(JobKind::RegressionScan.as_str(), "regression_scan");
         assert_eq!(JobKind::CalibrationScore.as_str(), "calibration_score");
+        assert_eq!(JobKind::DriftReport.as_str(), "drift_report");
         assert_eq!(JobKind::LatencyProbes.as_str(), "latency_probes");
         assert_eq!(JobKind::PriceSync.as_str(), "price_sync");
         assert_eq!(JobKind::CatalogSync.as_str(), "catalog_sync");
@@ -1575,6 +1593,10 @@ mod tests {
         );
         assert_eq!(
             JobKind::LatencyProbes.timeout(&config),
+            DEFAULT_ANALYTICS_JOB_TIMEOUT
+        );
+        assert_eq!(
+            JobKind::DriftReport.timeout(&config),
             DEFAULT_ANALYTICS_JOB_TIMEOUT
         );
         assert_eq!(JobKind::PredictionLock.timeout(&config), FAST_JOB_TIMEOUT);

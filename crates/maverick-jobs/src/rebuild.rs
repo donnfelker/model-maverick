@@ -1,10 +1,10 @@
 //! `aggregate_rebuild` (reference Part 3 §2.9, spec §6.1 to §6.4): the choke point that
 //! turns a batch's runs and scores into folded cell aggregates, then chains
-//! `regression_scan` and `calibration_score`.
+//! `regression_scan`, `calibration_score`, and `drift_report`.
 //!
 //! The reads and the scoring run under the batch lease with heartbeats. The folds, the
-//! lease completion, and the two chained jobs commit in one transaction (D11), so a
-//! rebuild never completes without its follow-ups and a retry redoes the whole night.
+//! lease completion, and the chained jobs commit in one transaction (D11), so a rebuild
+//! never completes without its follow-ups and a retry redoes the whole night.
 
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
@@ -391,9 +391,9 @@ pub(crate) async fn with_heartbeat<T>(
 }
 
 /// The whole job for one delivery: claim the lease keyed by the batch id, plan the
-/// night, then fold every cell, complete the lease, and chain `regression_scan` and
-/// `calibration_score` in one transaction. A batch with no runs still completes and
-/// chains.
+/// night, then fold every cell, complete the lease, and chain `regression_scan`,
+/// `calibration_score`, and `drift_report` in one transaction. A batch with no runs still
+/// completes and chains.
 pub async fn aggregate_rebuild(
     pool: &PgPool,
     args: &BatchFollowupArgs,
@@ -450,6 +450,10 @@ pub async fn aggregate_rebuild(
     for next in [
         JobArgs::RegressionScan(args.clone()),
         JobArgs::CalibrationScore(args.clone()),
+        JobArgs::DriftReport(crate::drift_report::DriftReportArgs {
+            night: args.night.clone(),
+            batch_id: Some(args.batch_id.clone()),
+        }),
     ] {
         enqueue_in(&mut tx, &next).await?;
     }

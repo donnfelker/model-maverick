@@ -14,6 +14,7 @@ Each kind is one `JobKind` variant, and each has a row here (`crates/maverick-jo
 | `aggregate_rebuild` | Fold a batch's runs and scores into the cell aggregates. The choke point that chains the follow-ups. |
 | `regression_scan` | Detect quality regressions on folded cells, plus the parse-failure watch. |
 | `calibration_score` | Compare the locked predictions with the observed outcomes (Brier, overconfidence). |
+| `drift_report` | Compute the night's drift results: per-cell deltas and the leader and top-k rank changes. Chained after a rebuild on an origin, and after a matrix import on a replica. |
 | `matrix_export` | On an origin that exports, write the signed public matrix bundle after each rebuild (D49). |
 | `matrix_pull` | On a replica with a pull URL, import the newest readable bundle each hour (D49). |
 | `latency_probes` | Hourly thin latency pings for secondary-endpoint columns. |
@@ -31,7 +32,7 @@ never claims one that is already queued. `matrix_export` registers only on an or
 `MAVERICK_MATRIX_PULL_URL`, and a replica's `price_sync` only with
 `MAVERICK_CRON_PRICE_SYNC`.
 
-The batch kinds (`nightly_smoke`, `weekly_sweep`) get three attempts and a batch timeout. The chained and hourly kinds (`aggregate_rebuild`, `regression_scan`, `calibration_score`, `matrix_export`, `matrix_pull`, `latency_probes`) get an analytics timeout. The rest are fast, with five attempts and a 60 s timeout.
+The batch kinds (`nightly_smoke`, `weekly_sweep`) get three attempts and a batch timeout. The chained and hourly kinds (`aggregate_rebuild`, `regression_scan`, `calibration_score`, `drift_report`, `matrix_export`, `matrix_pull`, `latency_probes`) get an analytics timeout. The rest are fast, with five attempts and a 60 s timeout.
 
 ## Cron
 
@@ -50,7 +51,7 @@ These kinds are scheduled by a configurable cron. The defaults are defined ident
 | `MAVERICK_CRON_AFFINITY_PRUNE` | `5 * * * *` | affinity prune, hourly at :05 |
 | `MAVERICK_CRON_HISTORY_PRUNE` | `0 5 * * *` | history prune, 05:00 |
 
-The chained kinds (`aggregate_rebuild`, `regression_scan`, `calibration_score`, `matrix_export`) have no cron. A preceding job enqueues them. Because `graphile_worker` keeps a crontab payload fixed, each scheduled kind gets a small trigger task that, on firing, reads the scheduled time and enqueues the real job for that window under the kind's job key.
+The chained kinds (`aggregate_rebuild`, `regression_scan`, `calibration_score`, `drift_report`, `matrix_export`) have no cron. A preceding job enqueues them. On a replica, `matrix_pull` and `maverick matrix import` enqueue `drift_report` after an import. Because `graphile_worker` keeps a crontab payload fixed, each scheduled kind gets a small trigger task that, on firing, reads the scheduled time and enqueues the real job for that window under the kind's job key.
 
 ## The batches lease
 

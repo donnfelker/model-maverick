@@ -697,6 +697,7 @@ with `--api-only`, or run them alone with `--worker-only` (exactly one such proc
 | `aggregate_rebuild` | chained | | After each batch: recompute the cells, fold the EWMAs, append aggregates, update `measured`. |
 | `regression_scan` | chained | | After each rebuild: the spec §6.5 regressions and the parse-failure watch. |
 | `calibration_score` | chained | | After each rebuild: Brier score and overconfidence against the locked predictions. |
+| `drift_report` | chained | | After each rebuild on an origin, and after each matrix import on a replica: the night's drift deltas and rank changes (`drift_deltas`, `drift_rank_changes`). |
 | `matrix_export` | chained | `MAVERICK_MATRIX_EXPORT_DIR` | Origin only, when the export directory is set: after each rebuild, writes the signed matrix bundle and rewrites `index.json` (`docs/matrix-bundles.md`). |
 | `matrix_pull` | `0 * * * *` | `MAVERICK_MATRIX_PULL_URL` | Replica only, when the pull URL is set: imports the newest readable bundle from the public location or a mirror. The schedule is fixed. |
 | `price_sync` | `0 6 * * *` | `MAVERICK_CRON_PRICE_SYNC` | Refreshes the pricing snapshots (see Pricing). |

@@ -262,6 +262,9 @@ async fn deployment_role_limits_registered_jobs_and_crons() {
             // D44: both roles prune expired conversation affinity rows.
             "affinity_prune",
             "history_prune",
+            // Bead y7zj.3.6: both roles report drift, chained after a rebuild on the
+            // origin and after a matrix import on a replica, never from cron.
+            "drift_report",
         ];
         if role == Role::Origin {
             expected.extend([
@@ -291,6 +294,7 @@ async fn deployment_role_limits_registered_jobs_and_crons() {
                     "aggregate_rebuild",
                     "regression_scan",
                     "calibration_score",
+                    "drift_report",
                     "matrix_export",
                 ]
                 .contains(s)

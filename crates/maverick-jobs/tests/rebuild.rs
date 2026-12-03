@@ -540,13 +540,19 @@ async fn folds_and_stays_idempotent() {
     assert_eq!((quality.ewma, quality.n), (1.0, 2));
     assert_eq!(latest(&pool, "col_r", 2, "pass_rate").await.ewma, 1.0);
 
-    // Each rebuild chained regression_scan then calibration_score (D11).
+    // Each rebuild chained regression_scan, calibration_score, then drift_report (D11),
+    // all keyed by the batch id.
     let jobs = enqueued(&pool).await;
     let expected: Vec<(String, Value, Option<String>)> = ["bat_night1", "bat_night2"]
         .iter()
         .zip(["2030-06-10", "2030-06-11"])
         .flat_map(|(batch, night)| {
-            [JobKind::RegressionScan, JobKind::CalibrationScore].map(|kind| {
+            [
+                JobKind::RegressionScan,
+                JobKind::CalibrationScore,
+                JobKind::DriftReport,
+            ]
+            .map(|kind| {
                 (
                     kind.as_str().to_owned(),
                     serde_json::json!({"night": night, "batch_id": batch}),
@@ -736,7 +742,11 @@ async fn empty_batch_still_chains() {
     let kinds: HashSet<String> = enqueued(&pool).await.into_iter().map(|j| j.0).collect();
     assert_eq!(
         kinds,
-        HashSet::from(["regression_scan".to_owned(), "calibration_score".to_owned()])
+        HashSet::from([
+            "regression_scan".to_owned(),
+            "calibration_score".to_owned(),
+            "drift_report".to_owned(),
+        ])
     );
     db.close().await;
 }
@@ -876,7 +886,8 @@ async fn enabled_origin_chains_export_with_the_rebuild_completion_time() {
             .unwrap(),
         RebuildOutcome::AlreadyFinished
     ));
-    assert_eq!(enqueued(&pool).await.len(), 3);
+    // regression_scan, calibration_score, drift_report, and matrix_export, once.
+    assert_eq!(enqueued(&pool).await.len(), 4);
     pool.close().await;
     db.close().await;
 }

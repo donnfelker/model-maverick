@@ -128,7 +128,11 @@ fn import_with_verifier(
                 maverick_store::schema::check(&status)?;
                 drop(connection);
                 let bundle = authenticate(&bytes, status.schema_version())?;
-                Ok(maverick_store::matrix_import::import(&pool, &bundle, allow_older).await?)
+                let outcome =
+                    maverick_store::matrix_import::import(&pool, &bundle, allow_older).await?;
+                // Bead y7zj.3.6: the replica's drift report for the active bundle's night.
+                maverick_jobs::drift_report::enqueue_after_import(&pool).await?;
+                Ok(outcome)
             }
             .await;
             pool.close().await;

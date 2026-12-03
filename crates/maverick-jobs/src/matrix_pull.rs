@@ -53,6 +53,8 @@ pub enum PullError {
     Import(#[from] ImportError),
     #[error("matrix pull database: {0}")]
     Database(#[from] sqlx::Error),
+    #[error(transparent)]
+    DriftReport(#[from] crate::drift_report::DriftReportError),
 }
 
 impl PullError {
@@ -77,6 +79,7 @@ impl PullError {
             Self::Bundle(_) => "bundle",
             Self::Import(_) => "import",
             Self::Database(_) => "database",
+            Self::DriftReport(_) => "drift_report",
         }
     }
 }
@@ -235,13 +238,27 @@ impl TaskHandler for MatrixPullJob {
             return Err("jobs: matrix_pull: missing configuration".to_owned());
         };
         crate::with_job_timeout(&ctx, crate::JobKind::MatrixPull, async {
-            match matrix_pull(ctx.pg_pool(), config).await {
-                Ok(outcome) => {
+            let pulled = match matrix_pull(ctx.pg_pool(), config).await {
+                // Bead y7zj.3.6: the active bundle's drift report, after every pull that
+                // leaves a bundle active. A repeat for the same night is a no-op.
+                Ok(outcome) => crate::drift_report::enqueue_after_import(ctx.pg_pool())
+                    .await
+                    .map(|night| (outcome, night))
+                    .map_err(PullError::from),
+                Err(error) => Err(error),
+            };
+            match pulled {
+                Ok((outcome, night)) => {
                     let outcome = match outcome {
                         ImportOutcome::Imported => "imported",
                         ImportOutcome::AlreadyActive => "already_active",
                     };
-                    tracing::info!(outcome, "matrix pull complete");
+                    let drift_night = night.map(|night| night.to_string()).unwrap_or_default();
+                    tracing::info!(
+                        outcome,
+                        drift_night = drift_night.as_str(),
+                        "matrix pull complete"
+                    );
                     Ok(())
                 }
                 Err(error) => {

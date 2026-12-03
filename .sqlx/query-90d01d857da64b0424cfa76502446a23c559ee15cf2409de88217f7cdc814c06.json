@@ -1,0 +1,126 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select a.model_column_id as \"model_column_id!\", a.capability as \"capability!\",\n                  a.difficulty_tier as \"difficulty_tier!\", a.dimension as \"dimension!\",\n                  a.as_of as \"as_of!\", a.ewma as \"ewma!\", a.variance as \"variance!\",\n                  a.measured as \"measured!\", a.matrix_version as \"matrix_version!\"\n           from aggregates t\n           cross join lateral (\n               select max(p.as_of) as as_of from aggregates p\n               where p.model_column_id = t.model_column_id and p.capability = t.capability\n                 and p.difficulty_tier = t.difficulty_tier and p.dimension = t.dimension\n                 and p.as_of < $1\n           ) prev\n           join aggregates a\n             on a.model_column_id = t.model_column_id and a.capability = t.capability\n            and a.difficulty_tier = t.difficulty_tier and a.dimension = t.dimension\n            and a.as_of <= $1 and (a.as_of >= $2 or a.as_of = prev.as_of)\n           where t.as_of = $1 and t.dimension = any($3::text[])\n           order by a.model_column_id, a.capability, a.difficulty_tier, a.dimension, a.as_of",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "model_column_id!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "aggregates",
+            "name": "model_column_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "capability!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "aggregates",
+            "name": "capability"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "difficulty_tier!",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "aggregates",
+            "name": "difficulty_tier"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "dimension!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "aggregates",
+            "name": "dimension"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "as_of!",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "aggregates",
+            "name": "as_of"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "ewma!",
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "aggregates",
+            "name": "ewma"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "variance!",
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "aggregates",
+            "name": "variance"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "measured!",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "aggregates",
+            "name": "measured"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "matrix_version!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "aggregates",
+            "name": "matrix_version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Date",
+        "Date",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "90d01d857da64b0424cfa76502446a23c559ee15cf2409de88217f7cdc814c06"
+}

@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use chrono::NaiveDate;
 use graphile_worker::{WorkerOptions, WorkerUtils};
+use maverick_domain::drift::DriftConfig;
 use maverick_domain::graders::judge_rubric::{FamilyResolver, Judge, JudgeClient, JudgeRequest};
 use maverick_domain::graders::{
     BoxError, BoxFuture, GoldenAnswer, GradeInput, GradeTask, GraderKind, JsonSchema, JudgeRubric,
@@ -24,6 +25,7 @@ use maverick_domain::scoring::high_stakes;
 use maverick_domain::spend::{SpendCaps, estimate_input_tokens};
 use maverick_domain::tasks;
 use maverick_jobs::batch::{BatchConfig, BatchOutcome, WeeklySweepJob, run_batch};
+use maverick_jobs::drift_report::{DriftReportConfig, DriftReportJob};
 use maverick_jobs::predictions::{CalibrationConfig, CalibrationScoreJob};
 use maverick_jobs::rebuild::{
     AggregateRebuildJob, RebuildConfig, RebuildOutcome, aggregate_rebuild,
@@ -702,10 +704,15 @@ async fn full_matrix_weekly_sweep() {
             notifier: None,
         })
         .add_extension(CalibrationConfig { lease: lease() })
+        .add_extension(DriftReportConfig {
+            drift: DriftConfig::default(),
+            lease: lease(),
+        })
         .define_job::<WeeklySweepJob>()
         .define_job::<AggregateRebuildJob>()
         .define_job::<RegressionScanJob>()
         .define_job::<CalibrationScoreJob>()
+        .define_job::<DriftReportJob>()
         .init()
         .await
         .expect("worker");

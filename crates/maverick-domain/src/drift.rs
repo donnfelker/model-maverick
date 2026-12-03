@@ -357,7 +357,10 @@ pub fn rank_changes(
     changes
 }
 
-fn rank_night(columns: &[RankColumn]) -> Vec<String> {
+/// One night's ranking as [`rank_changes`] sees it: the runnable, measured column ids, best
+/// first. The `drift_report` job reads a leader's previous position from it, which a
+/// [`RankChange::LeaderChanged`] does not carry.
+pub fn rank_night(columns: &[RankColumn]) -> Vec<String> {
     let mut survivors: Vec<ScoredSurvivor> = columns
         .iter()
         .filter(|column| column.measured && catalog::runnable(&column.status))
