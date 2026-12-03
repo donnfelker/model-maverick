@@ -191,8 +191,9 @@ pub async fn create_api_key<'e>(
     create_scoped_api_key(db, id, tenant_id, key_hash, last4, name, "full").await
 }
 
-/// `CreateAPIKey` with a scope, `full` or `read` (spec v1.1 §4.1, D53). The column's
-/// check constraint rejects any other value.
+/// Like `CreateAPIKey`, with a scope, `full` or `read` (spec v1.1 §4.1, D53). The
+/// column's check constraint rejects any other value. The first doc line does not start
+/// with a query name, so query coverage maps `CreateAPIKey` to [`create_api_key`] only.
 pub async fn create_scoped_api_key<'e>(
     db: impl PgExecutor<'e>,
     id: &str,
