@@ -702,7 +702,10 @@ async fn the_whole_stack_runs_as_one_system() {
         .iter()
         .map(|tool| tool["name"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(names, ["get_policy", "list_models", "recommend_model"]);
+    assert_eq!(
+        names,
+        ["get_drift", "get_policy", "list_models", "recommend_model"]
+    );
     let called = http(
         &steps,
         "POST",

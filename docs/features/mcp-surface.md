@@ -19,8 +19,8 @@ MCP-originated decision becomes less accountable than a REST one.
   Bearer key auth resolved to a tenant, same per-key rate limit, same body
   cap) — and a stdio transport via a CLI subcommand for local development,
   authenticated once with the same key material.
-- **Three tools, thin by design:** recommend a model, get the banded policy
-  table, list the model catalog. Each is a wrapper over the same internal
+- **Four tools:** recommend a model, get the banded policy table, list the
+  model catalog, and read nightly drift. Each wraps the same internal
   services as REST and returns the same response objects. Nothing is
   reimplemented; there is no behavior to keep in sync.
 - **Identical audit.** An MCP-originated recommendation writes the same
@@ -30,6 +30,24 @@ MCP-originated decision becomes less accountable than a REST one.
   declared-workload form when they already know the capability: faster (no
   classifier call) and nothing leaves the session — the same privacy lever
   documented in [Classification](classification.md).
+
+## Drift history
+
+`get_drift` returns the same page as `GET /v1/history/drift`. It accepts
+`since`, `capability`, `difficulty`, `column_id`, `dimension`, `direction`,
+`significant`, `limit`, and `cursor`. `significant` is a boolean; false
+selects rows that are below the significance threshold.
+
+Set `rank_changes: true` to return the page from
+`GET /v1/history/drift/rank-changes`. This mode accepts `since`, `capability`,
+`difficulty`, `limit`, and `cursor`; delta-only filters are rejected. The
+cursor must come from the same result kind. Both modes preserve REST
+validation, ordering, and pagination. They read stored results and make no
+provider calls.
+
+A read-scoped key may call `get_drift`, `get_policy`, and `list_models` over
+either transport. `recommend_model` requires a full-scoped key because it
+writes a recommendation row.
 
 ## Dependencies
 

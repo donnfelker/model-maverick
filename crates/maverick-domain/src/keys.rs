@@ -197,9 +197,9 @@ fn sha256(data: &[u8]) -> [u8; 32] {
     arr
 }
 
-/// The MCP tools a read-scoped key may call. Both only read (v1.1 spec §4.1, D53).
+/// The MCP tools a read-scoped key may call. They only read (v1.1 spec §4.1, D53, D58).
 /// `recommend_model` writes a recommendation row, so it is not here.
-pub const READ_SCOPE_TOOLS: [&str; 2] = ["get_policy", "list_models"];
+pub const READ_SCOPE_TOOLS: [&str; 3] = ["get_drift", "get_policy", "list_models"];
 
 /// What an API key may do (v1.1 spec §4.1, D53). The store column `api_keys.scope` holds
 /// [`KeyScope::as_str`]. Every key issued before the column existed is `full`.
@@ -306,6 +306,7 @@ mod tests {
 
     #[test]
     fn a_read_key_may_call_only_the_read_tools() {
+        assert!(KeyScope::Read.allows_tool("get_drift"));
         assert!(KeyScope::Read.allows_tool("get_policy"));
         assert!(KeyScope::Read.allows_tool("list_models"));
         for tool in [

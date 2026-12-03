@@ -317,8 +317,15 @@ async fn lists_exactly_the_spec_tools() {
         r#""cost_aware":{"type":["null","boolean"],"description":"override the tenant cost-aware affinity setting for this request"}},"#,
         r#""required":["key"],"additionalProperties":false}},"required":["workload"]"#,
     );
+    // DIVERGENCE D58: remove only the new first tool before checking the original
+    // three tool definitions and all transport bytes against the Go recording.
+    let start = reply.body.find(r#""tools":["#).unwrap() + r#""tools":["#.len();
+    let end_marker = r#""name":"get_drift"},"#;
+    let end = reply.body.find(end_marker).unwrap() + end_marker.len();
+    let mut original_tools = reply.body.clone();
+    original_tools.replace_range(start..end, "");
     assert_eq!(
-        reply.body,
+        original_tools,
         expected
             .replace("; default balanced\"", "; default quality\"")
             .replace(constraints_end, affinity)
@@ -329,7 +336,10 @@ async fn lists_exactly_the_spec_tools() {
         .iter()
         .map(|tool| tool["name"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(names, ["get_policy", "list_models", "recommend_model"]);
+    assert_eq!(
+        names,
+        ["get_drift", "get_policy", "list_models", "recommend_model"]
+    );
     let reply = send(&router, "DELETE", "/mcp", Some(&key), Some(&session), "").await;
     let delete = &FIXTURE["session_delete"];
     assert_eq!(
@@ -644,14 +654,16 @@ async fn the_stdio_transport_binds_the_run_identity() {
 
 /// Whether a read-scoped key may call each tool (v1.1 spec §4.1). It must name exactly the
 /// tools in `TOOLS_LIST`, so a new tool cannot ship without a scope decision.
-const READ_KEY_TOOLS: [(&str, bool); 3] = [
+const READ_KEY_TOOLS: [(&str, bool); 4] = [
+    ("get_drift", true),
     ("get_policy", true),
     ("list_models", true),
     ("recommend_model", false),
 ];
 
-/// DIVERGENCE: D53. A read key opens a session, lists the tools, and calls `get_policy`
-/// and `list_models` with the same results as a full key. `recommend_model` is the tool
+/// DIVERGENCE: D53, D58. A read key opens a session, lists the tools, and calls
+/// `get_drift`, `get_policy`, and `list_models` with the same results as a full key.
+/// `recommend_model` is the tool
 /// error `insufficient_scope`, before its arguments are checked, and writes no
 /// recommendation row, over HTTP and over stdio.
 #[tokio::test]

@@ -70,7 +70,7 @@ pub(crate) async fn rank_changes_handler(
     .await
 }
 
-async fn deltas(
+pub(crate) async fn deltas(
     pool: &PgPool,
     query: String,
     role: maverick_config::Role,
@@ -141,7 +141,7 @@ async fn deltas(
     listing(pool, "drift", items, next, role).await
 }
 
-async fn rank_changes(
+pub(crate) async fn rank_changes(
     pool: &PgPool,
     query: String,
     role: maverick_config::Role,

@@ -175,7 +175,7 @@ The strategy is two wrapper families for most app code, gateway plugins for plat
 | Door | Milestone | Who | What they change |
 |---|---|---|---|
 | **Proxy** (`crates/maverick-proxy`) | Track 3, sequenced first | Any OpenAI or Anthropic client that cannot take an SDK; Anthropic-native tools such as Claude Code | `base_url` + `model: maverick/auto` |
-| **MCP** (`/mcp` streamable HTTP, `mcp-stdio`) | v1 M5 | Agents, Claude Code sessions | Tool call: `recommend_model`, `get_policy`, `list_models` |
+| **MCP** (`/mcp` streamable HTTP, `mcp-stdio`) | v1 M5 | Agents, Claude Code sessions | Tool call: `recommend_model`, `get_policy`, `list_models`, `get_drift` |
 | **REST** (`POST /v1/recommend`) | v1 M2 | Anyone hand-rolling dispatch | Their code, their choice; no obligations |
 | **TypeScript SDK** (`@modelmaverick/ai-sdk` meta-provider, `@modelmaverick/openai`) | N3 | TS apps on Vercel AI SDK or the OpenAI SDK | `model: maverick('auto')` or wrap the client |
 | **Ruby SDK** (gem `modelmaverick`, RubyLLM meta-layer) | N4 | Rails apps on RubyLLM | Initializer; or zero-gem: `openai_api_base` → proxy |

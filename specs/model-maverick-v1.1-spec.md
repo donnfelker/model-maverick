@@ -248,7 +248,7 @@ All additive; nothing in v1's public contract changes shape. Endpoint/error delt
 
 `api_keys` gains `scope text not null default 'full' check (scope in ('full','read'))`.
 
-- `read` keys: all `GET /v1/*` endpoints and the MCP tools `get_policy`/`list_models`. Everything else — including `POST /v1/recommend` and the `recommend_model` tool, which write recommendation rows — returns `403 insufficient_scope` (new code, Appendix B).
+- `read` keys: all `GET /v1/*` endpoints and the MCP tools `get_drift`/`get_policy`/`list_models`. Everything else returns `403 insufficient_scope` (new code, Appendix B). This includes `POST /v1/recommend` and the `recommend_model` tool, which write recommendation rows.
 - Issue: `POST /internal/v1/tenants/{id}/api-keys` accepts optional `scope` (default `full`). Tenant-facing key issuance does not exist in v1 and still does not; keys are born at the seam.
 - Purpose: the Rails dashboard key. Also useful for customers' read-only integrations, so it is a first-class feature, documented in `docs/api.md`.
 

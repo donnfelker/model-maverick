@@ -976,7 +976,7 @@ Base: `https://api.modelmaverick.dev/v1` (placeholder, plan §API). All requests
 ### 9.1 Authentication and rate limiting
 
 - Keys: `mk_live_` + 43 chars base62 (32 random bytes). Shown once at issue; stored as SHA-256. Lookup by hash; `revoked` or tenant `suspended` → `401 unauthorized` / `403 tenant_suspended`.
-- Scopes (v1.1 spec §4.1, D53): a key is `full` (default) or `read`. A read key may only `GET` on `/v1`, and on `/mcp` only call `get_policy` and `list_models`; anything else is `403 insufficient_scope`, checked after authentication and before the rate limit.
+- Scopes (v1.1 spec §4.1, D53): a key is `full` (default) or `read`. A read key may only `GET` on `/v1`, and on `/mcp` only call `get_drift`, `get_policy`, and `list_models`; anything else is `403 insufficient_scope`, checked after authentication and before the rate limit.
 - Rate limit: fixed-window per key, default 300 req/min (`ratelimit.rpm`), `429 rate_limited` with `Retry-After`. Headers on every response: `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`.
 
 ### 9.2 POST /v1/recommend
@@ -1265,11 +1265,12 @@ Official Go MCP SDK. Two transports:
 - **Streamable HTTP** at `/mcp` on the public listener — production. Auth: the same `Authorization: Bearer mk_live_...` header, resolved to a tenant exactly like REST.
 - **stdio** via `maverick mcp-stdio --api-key ...` — local development convenience.
 
-Three tools, thin wrappers over the same internal services as REST (same auth, same responses, same audit trail — an MCP-originated recommendation writes a `recommendations` row identically):
+Four tools wrap the same internal services as REST. They share auth, responses, and the audit trail. An MCP-originated recommendation writes a `recommendations` row identically:
 
 | Tool | Input schema (JSON) | Returns |
 |---|---|---|
 | `recommend_model` | `{workload: {prompt?} \| {capability?, difficulty?, domain_tags?}, pool?, allowed_models?, mode?, constraints?, affinity?}`, mirroring §9.2 | The §9.2 response object |
+| `get_drift` | `{since?, capability?, difficulty?, column_id?, dimension?, direction?, significant?, limit?, cursor?, rank_changes?}` | The drift history page, or rank changes when `rank_changes: true` (D58) |
 | `get_policy` | `{capability?, pool?}` | The §9.3 response object |
 | `list_models` | `{}` | The §9.4 response object |
 
@@ -1277,7 +1278,7 @@ The `recommend_model` schema describes `mode` as `quality, balanced, or cost; de
 
 Tool descriptions instruct agents to prefer declared workloads when they already know the capability (faster, nothing leaves the session).
 
-`recommend_model` takes the optional §9.2 `affinity` object (added 2026-09-30 for the Rust port; D44). That schema is the one place where `tools/list` differs from the Go server's list.
+`recommend_model` takes the optional §9.2 `affinity` object (added 2026-09-30 for the Rust port; D44). The new `get_drift` tool (D58) wraps `GET /v1/history/drift`; `rank_changes: true` selects `GET /v1/history/drift/rank-changes`. It uses the same filters, pagination, validation order, and response as the selected endpoint. `rank_changes` defaults to false. Delta-only filters (`column_id`, `dimension`, `direction`, `significant`) are rejected in rank mode. Read scope is sufficient. The tool list changes from Go are D44, D47, and D58.
 
 ---
 

@@ -1,4 +1,4 @@
-//! The MCP server (reference Part 5 §9, spec §12): three tools that wrap the same
+//! The MCP server (reference Part 5 §9, spec §12): four tools that wrap the same
 //! services as the REST endpoints, over streamable HTTP at `/mcp` on the public listener
 //! and over stdio (`maverick mcp-stdio`).
 //!
@@ -34,8 +34,8 @@ pub const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-2
 /// The `tools/list` result, byte for byte as the Go server sent it (tools sorted by name;
 /// the descriptions and input schemas are the contract), except that `recommend_model`'s
 /// `mode` defaults to quality (D47) and it takes the optional `affinity` object of
-/// `POST /v1/recommend` (D44).
-pub const TOOLS_LIST: &str = r#"{"tools":[{"description":"Read the banded policy table (which model column serves each capability and difficulty band, with ceilings and pass rates), mirroring GET /v1/policies.","inputSchema":{"type":"object","properties":{"capability":{"type":"string","description":"one of the ten v1 capabilities; absent returns all ten"},"pool":{"type":"string","description":"pool to report on, default the tenant default pool"}},"additionalProperties":false},"name":"get_policy"},{"description":"List the model column catalog visible to the tenant (provider, model, endpoint, settings, status, pricing, deprecation), mirroring GET /v1/models.","inputSchema":{"type":"object","additionalProperties":false},"name":"list_models"},{"description":"Recommend the best model column for a workload, mirroring POST /v1/recommend. Prefer the declared workload form ({capability, difficulty?, domain_tags?}) whenever you already know the capability: it is faster and nothing leaves the session. Use the prompt form ({prompt}) only when the capability is unknown and classification is needed.","inputSchema":{"type":"object","properties":{"workload":{"type":["null","object"],"properties":{"capability":{"type":["null","string"],"description":"declared form: one of the ten v1 capabilities"},"difficulty":{"type":["null","integer"],"description":"declared form: difficulty tier 1-5, default 3"},"domain_tags":{"type":["null","array"],"items":{"type":"string"},"description":"declared form: domain tags such as legal or medical"},"prompt":{"type":["null","string"],"description":"prompt form: the raw prompt to classify"}},"additionalProperties":false},"pool":{"type":"string","description":"pool to recommend from, default the tenant default pool"},"allowed_models":{"type":["null","array"],"items":{"type":"string"},"description":"restrict candidates to these model ids"},"mode":{"type":"string","description":"quality, balanced, or cost; default quality"},"constraints":{"type":["null","object"],"properties":{"max_cost_per_run":{"type":["null","number"],"description":"preference: maximum cost per run in USD"},"max_latency_ms":{"type":["null","integer"],"description":"preference: maximum p95 latency in milliseconds","minimum":-2147483648,"maximum":2147483647}},"additionalProperties":false},"affinity":{"type":["null","object"],"properties":{"key":{"type":"string","description":"conversation id chosen by the caller, 1 to 256 characters; only its per-tenant HMAC is stored"},"context_tokens":{"type":["null","integer"],"description":"input tokens this turn resends, for the cache-aware turn cost","minimum":0,"maximum":10000000},"cost_aware":{"type":["null","boolean"],"description":"override the tenant cost-aware affinity setting for this request"}},"required":["key"],"additionalProperties":false}},"required":["workload"],"additionalProperties":false},"name":"recommend_model"}]}"#;
+/// `POST /v1/recommend` (D44). `get_drift` adds the read-only drift history tool (D58).
+pub const TOOLS_LIST: &str = r#"{"tools":[{"description":"Read nightly model drift or rank changes, mirroring GET /v1/history/drift and GET /v1/history/drift/rank-changes. Read scope is sufficient.","inputSchema":{"type":"object","properties":{"since":{"type":"string","description":"include nights on or after this RFC3339 timestamp or YYYY-MM-DD date"},"capability":{"type":"string","description":"one of the ten v1 capabilities; absent returns all ten"},"difficulty":{"type":"integer","description":"difficulty tier 1-5"},"column_id":{"type":"string","description":"model column id; deltas only"},"dimension":{"type":"string","description":"quality, pass_rate, ambiguity, latency_p50_ms, latency_p95_ms, or cost_per_run_usd; deltas only"},"direction":{"type":"string","description":"improved, degraded, or none; deltas only"},"significant":{"type":"boolean","description":"filter by significance, including false; deltas only"},"limit":{"type":"integer","description":"page size 1-200, default 50"},"cursor":{"type":"string","description":"opaque next_cursor from the same result kind"},"rank_changes":{"type":"boolean","description":"return rank_changes instead of drift deltas, default false; accepts since, capability, difficulty, limit, and cursor"}},"additionalProperties":false},"name":"get_drift"},{"description":"Read the banded policy table (which model column serves each capability and difficulty band, with ceilings and pass rates), mirroring GET /v1/policies.","inputSchema":{"type":"object","properties":{"capability":{"type":"string","description":"one of the ten v1 capabilities; absent returns all ten"},"pool":{"type":"string","description":"pool to report on, default the tenant default pool"}},"additionalProperties":false},"name":"get_policy"},{"description":"List the model column catalog visible to the tenant (provider, model, endpoint, settings, status, pricing, deprecation), mirroring GET /v1/models.","inputSchema":{"type":"object","additionalProperties":false},"name":"list_models"},{"description":"Recommend the best model column for a workload, mirroring POST /v1/recommend. Prefer the declared workload form ({capability, difficulty?, domain_tags?}) whenever you already know the capability: it is faster and nothing leaves the session. Use the prompt form ({prompt}) only when the capability is unknown and classification is needed.","inputSchema":{"type":"object","properties":{"workload":{"type":["null","object"],"properties":{"capability":{"type":["null","string"],"description":"declared form: one of the ten v1 capabilities"},"difficulty":{"type":["null","integer"],"description":"declared form: difficulty tier 1-5, default 3"},"domain_tags":{"type":["null","array"],"items":{"type":"string"},"description":"declared form: domain tags such as legal or medical"},"prompt":{"type":["null","string"],"description":"prompt form: the raw prompt to classify"}},"additionalProperties":false},"pool":{"type":"string","description":"pool to recommend from, default the tenant default pool"},"allowed_models":{"type":["null","array"],"items":{"type":"string"},"description":"restrict candidates to these model ids"},"mode":{"type":"string","description":"quality, balanced, or cost; default quality"},"constraints":{"type":["null","object"],"properties":{"max_cost_per_run":{"type":["null","number"],"description":"preference: maximum cost per run in USD"},"max_latency_ms":{"type":["null","integer"],"description":"preference: maximum p95 latency in milliseconds","minimum":-2147483648,"maximum":2147483647}},"additionalProperties":false},"affinity":{"type":["null","object"],"properties":{"key":{"type":"string","description":"conversation id chosen by the caller, 1 to 256 characters; only its per-tenant HMAC is stored"},"context_tokens":{"type":["null","integer"],"description":"input tokens this turn resends, for the cache-aware turn cost","minimum":0,"maximum":10000000},"cost_aware":{"type":["null","boolean"],"description":"override the tenant cost-aware affinity setting for this request"}},"required":["key"],"additionalProperties":false}},"required":["workload"],"additionalProperties":false},"name":"recommend_model"}]}"#;
 
 /// The header that carries the session id.
 pub const SESSION_HEADER: &str = "mcp-session-id";
@@ -320,6 +320,22 @@ async fn call_tool(
                 Err(RecommendError::Internal(error)) => internal(name, &error),
             }
         }
+        "get_drift" => {
+            let query = drift_query(arguments);
+            let result = if member(arguments, "rank_changes") == Some(&JsonValue::Bool(true)) {
+                crate::history::drift::rank_changes(pool, query, api.recommend().role).await
+            } else {
+                crate::history::drift::deltas(pool, query, api.recommend().role).await
+            };
+            match result {
+                Ok(body) => tool_success(&body),
+                Err(crate::history::Failure::Api(error)) => {
+                    tool_error(&format!("{}: {}", error.code.as_str(), error.message))
+                }
+                Err(crate::history::Failure::Internal(error)) => internal(name, &error),
+                Err(crate::history::Failure::NotFound) => internal(name, "drift listing not found"),
+            }
+        }
         "get_policy" => {
             let mut query = Vec::new();
             for key in ["capability", "pool"] {
@@ -348,6 +364,37 @@ async fn call_tool(
             Err(error) => internal(name, &error),
         },
     })
+}
+
+/// Builds the REST query after schema validation. Delta-only filters are kept in rank
+/// mode so the rank endpoint rejects them, rather than silently ignoring a filter.
+fn drift_query(arguments: &JsonValue) -> String {
+    let mut query = Vec::new();
+    for key in [
+        "since",
+        "capability",
+        "difficulty",
+        "column_id",
+        "dimension",
+        "direction",
+        "significant",
+        "limit",
+        "cursor",
+    ] {
+        let value = match member(arguments, key) {
+            Some(JsonValue::String(value)) => value.clone(),
+            Some(JsonValue::Bool(value)) => value.to_string(),
+            // JSON Schema integers include 2.0 and 2e0. Normalize them to the decimal
+            // integer expected by REST. Out-of-range integers still reach its checks.
+            Some(JsonValue::Number(raw)) => raw
+                .parse::<f64>()
+                .map(|value| value.to_string())
+                .unwrap_or_else(|_| raw.clone()),
+            _ => continue,
+        };
+        query.push(format!("{key}={}", query_escape(&value)));
+    }
+    query.join("&")
 }
 
 fn member<'a>(value: &'a JsonValue, name: &str) -> Option<&'a JsonValue> {
@@ -528,7 +575,10 @@ mod tests {
     #[test]
     fn every_tool_schema_compiles() {
         let names: Vec<&str> = VALIDATORS.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, ["get_policy", "list_models", "recommend_model"]);
+        assert_eq!(
+            names,
+            ["get_drift", "get_policy", "list_models", "recommend_model"]
+        );
     }
 
     #[test]

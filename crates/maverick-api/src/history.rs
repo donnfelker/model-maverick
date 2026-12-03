@@ -75,7 +75,7 @@ const OUTCOMES: [&str; 7] = [
     outcome::OTHER,
 ];
 
-enum Failure {
+pub(crate) enum Failure {
     Api(ApiError),
     NotFound,
     Internal(String),

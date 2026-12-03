@@ -30,8 +30,8 @@ problem (v1.1), across [one seam](internal-provisioning.md).
 - **Key scopes.** A key has a scope: `full` or `read` (v1.1 spec §4.1, D53).
   Every key is `full` unless the seam issues it with `"scope": "read"`, or
   `maverick key create --scope read` makes it on a self-hosted replica. A
-  read key may `GET` every `/v1` route and call the `get_policy` and
-  `list_models` MCP tools. Every other `/v1` method, and the
+  read key may `GET` every `/v1` route and call the `get_drift`,
+  `get_policy`, and `list_models` MCP tools. Every other `/v1` method, and the
   `recommend_model` tool, answers `403 insufficient_scope`. The check runs
   after authentication and before the rate limit. The v1.1 dashboard holds
   a read key, so a leaked dashboard key cannot write. A stored scope that

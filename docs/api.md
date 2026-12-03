@@ -52,8 +52,8 @@ vectors are `crates/sdk-conformance/vectors/features.v1.json`.
   key issued before scopes) or `read`. A read key may call every `GET /v1/*`
   route. Any other method on `/v1`, routed or not, answers
   `403 insufficient_scope` with details `{"required_scope": "full"}`. On
-  `/mcp` a read key may open a session, list the tools, and call `get_policy`
-  and `list_models`. Its `recommend_model` call is refused (see "MCP server").
+  `/mcp` a read key may open a session, list the tools, and call `get_drift`,
+  `get_policy`, and `list_models`. Its `recommend_model` call is refused (see "MCP server").
   The scope check runs after authentication and before the rate limit, so a
   refused request spends no token and carries no `X-RateLimit-*` headers.
 - **Rate limit**: fixed window per key, default 300 requests/minute
@@ -988,7 +988,7 @@ when Postgres answers a ping within 2 s, else `503 {"status":"unavailable"}`.
 
 ## MCP server (`/mcp` and stdio)
 
-Two transports serve the same three tools (spec §12). A tool call acts as a
+Two transports serve the same four tools (spec §12). A tool call acts as a
 tenant exactly as the REST call does, and an MCP recommendation writes the same
 trace row.
 
@@ -1010,13 +1010,15 @@ The server identifies as `model-maverick`, version `v1`. It speaks protocol
 versions `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05`, and it
 echoes the client's version when it is on that list. A client that asks for
 another version gets `2025-11-25`. The capabilities are `logging` and
-`tools.listChanged`. `tools/list` is the Go server's list byte for byte, with
-the three tools sorted by name.
+`tools.listChanged`. `tools/list` has four tools sorted by name. Existing
+tools retain the Go definitions with the D44 affinity and D47 mode changes;
+D58 adds `get_drift`.
 
 | Tool | Input | Returns |
 |---|---|---|
 | `recommend_model` | The `POST /v1/recommend` body: `{workload, pool?, allowed_models?, mode?, constraints?}`. The MCP prompt form has no `projection_version`. | The `POST /v1/recommend` response |
 | `get_policy` | `{capability?, pool?}` | The `GET /v1/policies` response (D42 applies) |
+| `get_drift` | `{since?, capability?, difficulty?, column_id?, dimension?, direction?, significant?, limit?, cursor?, rank_changes?}` | The `GET /v1/history/drift` page, or `GET /v1/history/drift/rank-changes` when `rank_changes: true` (D58) |
 | `list_models` | `{}` | The `GET /v1/models` response |
 
 The tool descriptions ask agents to prefer the declared form when they know
@@ -1024,7 +1026,16 @@ the capability: it is faster, and nothing leaves the session.
 
 `recommend_model` also takes the optional `affinity` object of
 `POST /v1/recommend` (D44, spec §12). That property and the `mode` default
-(D47) are the only places where `tools/list` differs from the Go server's list.
+(D47), and the new `get_drift` tool (D58), are the changes to the Go tool list.
+
+`get_drift` reads stored nightly results and makes no provider calls. Its
+filters, ordering, validation order, pagination, and response match the
+selected history endpoint. `rank_changes` defaults to false. Set it to
+true for rank changes; that mode accepts only `since`, `capability`,
+`difficulty`, `limit`, and `cursor`. Delta-only filters are rejected in
+rank mode. `significant` is a boolean; false selects non-significant deltas.
+`limit` is an integer from 1 to 200 (default 50). A cursor must come from
+the same result kind.
 
 A successful result carries the REST body twice: as one text content item and
 as `structuredContent`. A failed call is a result with `isError: true` and one
@@ -1037,8 +1048,8 @@ an `isError` result whose text starts with `validating "arguments": ` (D34).
 An unknown tool is JSON-RPC error `-32602`, and an unknown method is
 `-32601`.
 
-A read-scoped key (D53) may call `get_policy` and `list_models`. Its
-`recommend_model` call is an `isError` result that reads
+A read-scoped key (D53, D58) may call `get_drift`, `get_policy`, and
+`list_models`. Its `recommend_model` call is an `isError` result that reads
 `insufficient_scope: this API key has read scope; the request needs a
 full-scope key`. The scope check comes before argument validation, and the
 refused call writes no recommendation row. Over stdio the session has the
