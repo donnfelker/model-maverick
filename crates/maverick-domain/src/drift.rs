@@ -32,8 +32,14 @@
 //! defaults, but not the shape.
 
 use chrono::{Days, NaiveDate};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::scoring::dimension;
+use crate::{
+    catalog,
+    policy::RetentionMode,
+    ranking::{self, RankParams, ScoredSurvivor},
+};
 
 /// `MAVERICK_DRIFT_Z` default: the `|z|` a significant delta reaches.
 pub const DEFAULT_Z_THRESHOLD: f64 = 2.0;
@@ -265,4 +271,115 @@ fn baseline_delta(curr: &DriftPoint, priors: &[DriftPoint], days: u64) -> Option
             (sum + point.ewma, count + 1)
         });
     (count > 0).then(|| curr.ewma - sum / f64::from(count))
+}
+
+/// One column's measurements for a single (capability, difficulty tier) on one night.
+/// Each snapshot has at most one entry per column id. Missing quality rows are omitted;
+/// an unmeasured quality row may be supplied with `measured: false` and is excluded.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RankColumn {
+    pub column_id: String,
+    pub family: String,
+    pub status: String,
+    /// The quality aggregate's measured flag. Predicted values never take part.
+    pub measured: bool,
+    /// Quality EWMA on the stored [0, 1] scale, before the ranker's x100 display scale.
+    pub quality: f64,
+    pub cost_per_run_usd: Option<f64>,
+    pub latency_p95_ms: Option<f64>,
+    /// The same trailing seven-night availability used by engine ranking (D8).
+    /// `None` means no availability evidence and does not demote the column.
+    pub availability: Option<f64>,
+}
+
+/// A change between two nights of a single (capability, difficulty tier).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RankChange {
+    /// A leader appeared, disappeared, or was replaced. `None` means that night had
+    /// no runnable measured column, including the first measured night.
+    LeaderChanged {
+        from: Option<String>,
+        to: Option<String>,
+    },
+    /// A column entered or left the top K. Positions are zero based across the full
+    /// ranking. `None` means absent, retired, or unmeasured, rather than outside K.
+    RankMoved {
+        column_id: String,
+        from_rank: Option<usize>,
+        to_rank: Option<usize>,
+    },
+}
+
+/// Compares two nightly rankings using engine defaults in quality mode (D47), without
+/// tenant policy, pools, or preferences. Reuses the ranker's normalization, availability
+/// partition, and tie pass. Catalog id order makes exact ties independent of input order.
+///
+/// Emits a leader change first, then top-K membership changes by column id. Movement
+/// within the top K or entirely outside it is not an event. K=0 suppresses membership
+/// events but still reports a leader change. Empty nights have no invented leader.
+pub fn rank_changes(
+    previous: &[RankColumn],
+    current: &[RankColumn],
+    config: &DriftConfig,
+) -> Vec<RankChange> {
+    let previous = rank_night(previous);
+    let current = rank_night(current);
+    let mut changes = Vec::new();
+    if previous.first() != current.first() {
+        changes.push(RankChange::LeaderChanged {
+            from: previous.first().cloned(),
+            to: current.first().cloned(),
+        });
+    }
+    let positions = |ids: &[String]| -> BTreeMap<String, usize> {
+        ids.iter()
+            .cloned()
+            .enumerate()
+            .map(|(rank, id)| (id, rank))
+            .collect()
+    };
+    let previous = positions(&previous);
+    let current = positions(&current);
+    let ids: BTreeSet<&String> = previous.keys().chain(current.keys()).collect();
+    for id in ids {
+        let from_rank = previous.get(id).copied();
+        let to_rank = current.get(id).copied();
+        let was_top = from_rank.is_some_and(|rank| rank < config.top_k);
+        let is_top = to_rank.is_some_and(|rank| rank < config.top_k);
+        if was_top != is_top {
+            changes.push(RankChange::RankMoved {
+                column_id: id.clone(),
+                from_rank,
+                to_rank,
+            });
+        }
+    }
+    changes
+}
+
+fn rank_night(columns: &[RankColumn]) -> Vec<String> {
+    let mut survivors: Vec<ScoredSurvivor> = columns
+        .iter()
+        .filter(|column| column.measured && catalog::runnable(&column.status))
+        .map(|column| ScoredSurvivor {
+            column_id: column.column_id.clone(),
+            quality: Some(column.quality * 100.0),
+            cost_per_run: column.cost_per_run_usd,
+            latency_p95: column.latency_p95_ms,
+            availability: column.availability,
+            family: column.family.clone(),
+            has_data: true,
+            measured: true,
+            clears_difficulty: true,
+            prefs_satisfied: true,
+            settings: serde_json::Value::Null,
+            retention_mode: RetentionMode::Unknown,
+        })
+        .collect();
+    survivors.sort_by(|a, b| a.column_id.cmp(&b.column_id));
+    ranking::rank(&survivors, "quality", None, &RankParams::default())
+        .ranked
+        .into_iter()
+        .map(|entry| entry.column_id)
+        .collect()
 }
