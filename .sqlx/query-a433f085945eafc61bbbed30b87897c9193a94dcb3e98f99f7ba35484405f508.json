@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from drift_deltas where as_of = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Date"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a433f085945eafc61bbbed30b87897c9193a94dcb3e98f99f7ba35484405f508"
+}

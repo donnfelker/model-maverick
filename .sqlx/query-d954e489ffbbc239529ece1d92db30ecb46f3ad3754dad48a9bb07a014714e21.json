@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from drift_rank_changes where as_of = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Date"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d954e489ffbbc239529ece1d92db30ecb46f3ad3754dad48a9bb07a014714e21"
+}

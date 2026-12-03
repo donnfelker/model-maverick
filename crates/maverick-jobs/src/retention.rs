@@ -2,8 +2,8 @@
 //! `history_prune` (daily).
 //!
 //! Spec §10.3 and §10.4; reference Part 3 §2.14, Part 4 §4.7, Part 1 §3. Each job runs
-//! in one transaction. Aggregates, calibration, and the capture access log are never
-//! pruned: they are the product and the audit trail. Both jobs validate their window
+//! in one transaction. Aggregates, calibration, drift results, and the capture access log
+//! are never pruned: they are the product and the audit trail. Both jobs validate their window
 //! argument but run against the clock they are given, not the argument (as Go did).
 
 use std::time::Duration;

@@ -1,0 +1,145 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select as_of, capability, difficulty_tier, kind, model_column_id, from_rank,\n                to_rank, other_column_id, matrix_version, created_at\n         from drift_rank_changes\n         where ($1::date is null or as_of >= $1)\n           and ($2::date is null or as_of = $2)\n           and ($3 = '' or capability = $3)\n           and ($4::smallint is null or difficulty_tier = $4)\n           and ($5::date is null\n                or as_of < $5\n                or (as_of = $5\n                    and (capability, difficulty_tier, kind, model_column_id)\n                        > ($6::text, $7::smallint, $8::text, $9::text)))\n         order by as_of desc, capability, difficulty_tier, kind, model_column_id\n         limit $10",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "as_of",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "drift_rank_changes",
+            "name": "as_of"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "capability",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "drift_rank_changes",
+            "name": "capability"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "difficulty_tier",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "drift_rank_changes",
+            "name": "difficulty_tier"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "drift_rank_changes",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "model_column_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "drift_rank_changes",
+            "name": "model_column_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "from_rank",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "drift_rank_changes",
+            "name": "from_rank"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "to_rank",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "drift_rank_changes",
+            "name": "to_rank"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "other_column_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "drift_rank_changes",
+            "name": "other_column_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "matrix_version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "drift_rank_changes",
+            "name": "matrix_version"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "drift_rank_changes",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Date",
+        "Date",
+        "Text",
+        "Int2",
+        "Date",
+        "Text",
+        "Int2",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "7e53046ac99cb0a206f242d17275f7bc2521fef7b8ca4d43380ab254c0e69155"
+}

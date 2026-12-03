@@ -547,8 +547,8 @@ audited the same way; see `docs/api.md`).
 ## History retention
 
 The daily `history_prune` job removes recommendations, outcomes, and decision traces older
-than `MAVERICK_HISTORY_RETENTION_DAYS` (default 365), with their captures. Aggregates and
-calibration rows are kept: they are the product.
+than `MAVERICK_HISTORY_RETENTION_DAYS` (default 365), with their captures. Aggregates,
+calibration rows, and drift results are kept: they are the product.
 
 ## Backups
 

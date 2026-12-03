@@ -12,6 +12,7 @@ use maverick_jobs::{DayArgs, HourArgs, JobClient, JobClientConfig, JobKind, Jobs
 use maverick_store::affinity::{self, AffinityRow};
 use maverick_store::capture::{self, NewDebugCapture};
 use maverick_store::decisions::{self, NewRecommendation};
+use maverick_store::drift::{self, DriftNight, NewDriftDelta, NewDriftRankChange};
 use maverick_store::{JsonRawValue, MIGRATOR, tenancy};
 use maverick_testdb::Schema;
 use sqlx::PgPool;
@@ -35,6 +36,59 @@ async fn seed_tenant(pool: &PgPool) {
     tenancy::create_api_key(pool, "key_1", "ten_1", b"hash", "abcd", "")
         .await
         .expect("key");
+}
+
+/// One aggregate, one calibration row, and one night of drift results, all from far
+/// before any retention cutoff.
+async fn seed_old_results(pool: &PgPool) {
+    sqlx::raw_sql(
+        "INSERT INTO model_columns (id, provider, model_id, endpoint)
+             VALUES ('col_1', 'anthropic', 'm', 'direct');
+         INSERT INTO aggregates (model_column_id, capability, difficulty_tier, dimension,
+                 ewma, n, measured, matrix_version, as_of)
+             VALUES ('col_1', 'extraction', 1, 'quality', 0.5, 3, true, '2025-01-01',
+                 '2025-01-01');
+         INSERT INTO calibration (batch_id, capability, brier_score, overconfidence, n)
+             VALUES ('bat_old', 'extraction', 0.25, 0.0, 3);",
+    )
+    .execute(pool)
+    .await
+    .expect("aggregate and calibration");
+    let mut conn = pool.acquire().await.expect("connection");
+    drift::replace_night(
+        &mut conn,
+        &DriftNight {
+            as_of: chrono::NaiveDate::from_ymd_opt(2025, 1, 1).unwrap(),
+            batch_id: Some("bat_old"),
+            deltas: &[NewDriftDelta {
+                model_column_id: "col_1".to_owned(),
+                capability: "extraction".to_owned(),
+                difficulty_tier: 1,
+                dimension: "quality".to_owned(),
+                prev: 0.75,
+                curr: 0.5,
+                delta_prev: -0.25,
+                delta_7d: None,
+                delta_30d: None,
+                z: -4.0,
+                direction: "degraded".to_owned(),
+                significant: true,
+                matrix_version: "2025-01-01".to_owned(),
+            }],
+            rank_changes: &[NewDriftRankChange {
+                capability: "extraction".to_owned(),
+                difficulty_tier: 1,
+                kind: "leader_changed".to_owned(),
+                model_column_id: "col_1".to_owned(),
+                from_rank: Some(1),
+                to_rank: Some(0),
+                other_column_id: None,
+                matrix_version: "2025-01-01".to_owned(),
+            }],
+        },
+    )
+    .await
+    .expect("drift night");
 }
 
 async fn recommendation(pool: &PgPool, id: &str, created_at: DateTime<Utc>) {
@@ -238,6 +292,7 @@ async fn history_prune_deletes_aged_rows_and_keeps_recent_ones() {
     seed_tenant(&pool).await;
     recommendation(&pool, "rec_old", now() - chrono::Duration::days(370)).await;
     recommendation(&pool, "rec_recent", now() - chrono::Duration::days(360)).await;
+    seed_old_results(&pool).await;
     for (id, rec) in [("out_old", "rec_old"), ("out_recent", "rec_recent")] {
         decisions::create_outcome(&pool, id, rec, "col_a", "success", "direct", None)
             .await
@@ -281,6 +336,16 @@ async fn history_prune_deletes_aged_rows_and_keeps_recent_ones() {
         .await
         .unwrap();
     assert_eq!(outcomes, ["out_recent"]);
+    // The results are the product: aggregates, calibration, and the drift tables (bead
+    // y7zj.3.5) are never pruned, however old.
+    let kept: (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM aggregates), (SELECT count(*) FROM calibration),
+                (SELECT count(*) FROM drift_deltas), (SELECT count(*) FROM drift_rank_changes)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(kept, (1, 1, 1, 1));
     assert_eq!(
         log_actions(&pool, "cap_straggler").await,
         [

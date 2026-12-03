@@ -1,0 +1,51 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select count(*) as \"deltas!\",\n                count(*) filter (where significant and direction = 'improved')\n                    as \"significant_improved!\",\n                count(*) filter (where significant and direction = 'degraded')\n                    as \"significant_degraded!\",\n                (select count(*) from drift_rank_changes r\n                  where r.as_of = $1 and r.kind = 'leader_changed') as \"leader_changes!\",\n                (select count(*) from drift_rank_changes r\n                  where r.as_of = $1 and r.kind = 'rank_moved') as \"rank_moves!\"\n         from drift_deltas where as_of = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "deltas!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "significant_improved!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "significant_degraded!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "leader_changes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "rank_moves!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Date"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "ea4fa7d1e29be8ffd9087fd552d87b102e36e5f6bb2d8e8da33e73be494dd6fe"
+}

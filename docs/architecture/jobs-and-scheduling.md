@@ -22,7 +22,7 @@ Each kind is one `JobKind` variant, and each has a row here (`crates/maverick-jo
 | `model_discovery` | Daily comparison of each provider's text models with the catalog (D51). It never changes the catalog. |
 | `capture_expiry` | Hourly hard-delete of expired debug captures and windows. |
 | `affinity_prune` | Hourly delete of expired conversation affinity rows (D44). |
-| `history_prune` | Daily prune of aged history. Aggregates, calibration, and audit rows are never pruned. |
+| `history_prune` | Daily prune of aged history. Aggregates, calibration, drift results, and audit rows are never pruned. |
 
 The role decides which kinds a worker registers (D49). A replica registers no corpus kind
 (`prediction_lock`, the two batches, the three rebuild follow-ups, `model_discovery`), and

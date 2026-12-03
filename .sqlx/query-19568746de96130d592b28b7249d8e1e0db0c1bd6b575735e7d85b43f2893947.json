@@ -1,0 +1,258 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select d.as_of, d.model_column_id, c.provider as \"provider!\",\n                c.model_id as \"model_id!\", c.endpoint as \"endpoint!\", d.capability,\n                d.difficulty_tier, d.dimension, d.prev, d.curr, d.delta_prev, d.delta_7d,\n                d.delta_30d, d.z, d.direction, d.significant, d.batch_id, d.matrix_version,\n                d.created_at\n         from drift_deltas d join model_columns c on c.id = d.model_column_id\n         where ($1::date is null or d.as_of >= $1)\n           and ($2::date is null or d.as_of = $2)\n           and ($3 = '' or d.capability = $3)\n           and ($4::smallint is null or d.difficulty_tier = $4)\n           and ($5 = '' or d.model_column_id = $5)\n           and ($6 = '' or d.dimension = $6)\n           and ($7 = '' or d.direction = $7)\n           and ($8::bool is null or d.significant = $8)\n           and ($9::date is null\n                or d.as_of < $9\n                or (d.as_of = $9\n                    and (abs(d.z) < $10::real\n                         or (abs(d.z) = $10::real\n                             and (d.capability, d.difficulty_tier, d.model_column_id,\n                                  d.dimension)\n                                 > ($11::text, $12::smallint, $13::text, $14::text)))))\n         order by d.as_of desc, abs(d.z) desc, d.capability, d.difficulty_tier,\n                  d.model_column_id, d.dimension\n         limit $15",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "as_of",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "drift_deltas",
+            "name": "as_of"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "model_column_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "drift_deltas",
+            "name": "model_column_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "provider!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "model_columns",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "model_id!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "model_columns",
+            "name": "model_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "endpoint!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "model_columns",
+            "name": "endpoint"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "capability",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "drift_deltas",
+            "name": "capability"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "difficulty_tier",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "drift_deltas",
+            "name": "difficulty_tier"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "dimension",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "drift_deltas",
+            "name": "dimension"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "prev",
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "drift_deltas",
+            "name": "prev"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "curr",
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "drift_deltas",
+            "name": "curr"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "delta_prev",
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "drift_deltas",
+            "name": "delta_prev"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "delta_7d",
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "drift_deltas",
+            "name": "delta_7d"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "delta_30d",
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "drift_deltas",
+            "name": "delta_30d"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "z",
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "drift_deltas",
+            "name": "z"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "direction",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "drift_deltas",
+            "name": "direction"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "significant",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "drift_deltas",
+            "name": "significant"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "batch_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "drift_deltas",
+            "name": "batch_id"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "matrix_version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "drift_deltas",
+            "name": "matrix_version"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "drift_deltas",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Date",
+        "Date",
+        "Text",
+        "Int2",
+        "Text",
+        "Text",
+        "Text",
+        "Bool",
+        "Date",
+        "Float4",
+        "Text",
+        "Int2",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "19568746de96130d592b28b7249d8e1e0db0c1bd6b575735e7d85b43f2893947"
+}

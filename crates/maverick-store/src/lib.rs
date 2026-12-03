@@ -21,6 +21,7 @@ pub mod capture;
 pub mod catalog;
 pub mod corpus;
 pub mod decisions;
+pub mod drift;
 pub mod health;
 pub mod matrix;
 pub mod matrix_import;

@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into drift_rank_changes (as_of, capability, difficulty_tier, kind,\n             model_column_id, from_rank, to_rank, other_column_id, matrix_version)\n         select $1, u.capability, u.difficulty_tier, u.kind, u.model_column_id, u.from_rank,\n                u.to_rank, u.other_column_id, u.matrix_version\n         from unnest($2::text[], $3::smallint[], $4::text[], $5::text[], $6::int[],\n                     $7::int[], $8::text[], $9::text[])\n              as u(capability, difficulty_tier, kind, model_column_id, from_rank, to_rank,\n                   other_column_id, matrix_version)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Date",
+        "TextArray",
+        "Int2Array",
+        "TextArray",
+        "TextArray",
+        "Int4Array",
+        "Int4Array",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6ddf5688bcb8129e4ef89ae60956e80b1ebe8e0dd6c06930a122e3c879be881f"
+}

@@ -163,6 +163,59 @@ const ADDED: &[&str] = &[
     "column api_keys.scope text not null default 'full'::text",
     "constraint api_keys.api_keys_scope_check CHECK ((scope = ANY (ARRAY['full'::text, \
      'read'::text])))",
+    // 0016_drift.sql (bead y7zj.3.5)
+    "table drift_deltas",
+    "column drift_deltas.as_of date not null",
+    "column drift_deltas.model_column_id text not null",
+    "column drift_deltas.capability text not null",
+    "column drift_deltas.difficulty_tier smallint not null",
+    "column drift_deltas.dimension text not null",
+    "column drift_deltas.prev real not null",
+    "column drift_deltas.curr real not null",
+    "column drift_deltas.delta_prev real not null",
+    "column drift_deltas.delta_7d real null",
+    "column drift_deltas.delta_30d real null",
+    "column drift_deltas.z real not null",
+    "column drift_deltas.direction text not null",
+    "column drift_deltas.significant boolean not null",
+    "column drift_deltas.batch_id text null",
+    "column drift_deltas.matrix_version text not null",
+    "column drift_deltas.created_at timestamp with time zone not null default now()",
+    "constraint drift_deltas.drift_deltas_direction_check CHECK ((direction = ANY \
+     (ARRAY['improved'::text, 'degraded'::text, 'none'::text])))",
+    "constraint drift_deltas.drift_deltas_model_column_id_fkey FOREIGN KEY (model_column_id) \
+     REFERENCES model_columns(id)",
+    "constraint drift_deltas.drift_deltas_pkey PRIMARY KEY (model_column_id, capability, \
+     difficulty_tier, dimension, as_of)",
+    "index drift_deltas_pkey CREATE UNIQUE INDEX drift_deltas_pkey ON public.drift_deltas \
+     USING btree (model_column_id, capability, difficulty_tier, dimension, as_of)",
+    "index drift_deltas_as_of_significant CREATE INDEX drift_deltas_as_of_significant ON \
+     public.drift_deltas USING btree (as_of DESC, significant)",
+    "table drift_rank_changes",
+    "column drift_rank_changes.as_of date not null",
+    "column drift_rank_changes.capability text not null",
+    "column drift_rank_changes.difficulty_tier smallint not null",
+    "column drift_rank_changes.kind text not null",
+    "column drift_rank_changes.model_column_id text not null",
+    "column drift_rank_changes.from_rank integer null",
+    "column drift_rank_changes.to_rank integer null",
+    "column drift_rank_changes.other_column_id text null",
+    "column drift_rank_changes.matrix_version text not null",
+    "column drift_rank_changes.created_at timestamp with time zone not null default now()",
+    "constraint drift_rank_changes.drift_rank_changes_kind_check CHECK ((kind = ANY \
+     (ARRAY['leader_changed'::text, 'rank_moved'::text])))",
+    "constraint drift_rank_changes.drift_rank_changes_model_column_id_fkey FOREIGN KEY \
+     (model_column_id) REFERENCES model_columns(id)",
+    "constraint drift_rank_changes.drift_rank_changes_other_column_id_fkey FOREIGN KEY \
+     (other_column_id) REFERENCES model_columns(id)",
+    "constraint drift_rank_changes.drift_rank_changes_pkey PRIMARY KEY (as_of, capability, \
+     difficulty_tier, kind, model_column_id)",
+    "index drift_rank_changes_pkey CREATE UNIQUE INDEX drift_rank_changes_pkey ON \
+     public.drift_rank_changes USING btree (as_of, capability, difficulty_tier, kind, \
+     model_column_id)",
+    "index drift_rank_changes_as_of_capability CREATE INDEX \
+     drift_rank_changes_as_of_capability ON public.drift_rank_changes USING btree (as_of \
+     DESC, capability)",
 ];
 
 /// Catalog entries that the additive migrations replace.
@@ -301,9 +354,9 @@ async fn the_additive_migrations_add_exactly_the_spec_objects() {
         .filter(|line| line.starts_with("table "))
         .count();
     assert_eq!(
-        tables, 26,
+        tables, 28,
         "20 Go tables plus batches, classifier_usage, conversation_affinity, matrix_imports \
-         (D49), upgrades, and serve_heartbeats (D50)"
+         (D49), upgrades, and serve_heartbeats (D50), drift_deltas and drift_rank_changes"
     );
 }
 

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into drift_deltas (as_of, model_column_id, capability, difficulty_tier,\n             dimension, prev, curr, delta_prev, delta_7d, delta_30d, z, direction,\n             significant, batch_id, matrix_version)\n         select $1, u.model_column_id, u.capability, u.difficulty_tier, u.dimension, u.prev,\n                u.curr, u.delta_prev, u.delta_7d, u.delta_30d, u.z, u.direction,\n                u.significant, $2, u.matrix_version\n         from unnest($3::text[], $4::text[], $5::smallint[], $6::text[], $7::real[],\n                     $8::real[], $9::real[], $10::real[], $11::real[], $12::real[],\n                     $13::text[], $14::bool[], $15::text[])\n              as u(model_column_id, capability, difficulty_tier, dimension, prev, curr,\n                   delta_prev, delta_7d, delta_30d, z, direction, significant,\n                   matrix_version)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Date",
+        "Text",
+        "TextArray",
+        "TextArray",
+        "Int2Array",
+        "TextArray",
+        "Float4Array",
+        "Float4Array",
+        "Float4Array",
+        "Float4Array",
+        "Float4Array",
+        "Float4Array",
+        "TextArray",
+        "BoolArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2e861c0a6d48a3187a3b2b12ac69e02aca79b46f76246ec67a8a2aa8a5713b0f"
+}
