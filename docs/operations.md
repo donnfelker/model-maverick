@@ -856,7 +856,11 @@ scripts/live-smoke.sh
   `maverick_queue_depth`, `maverick_queue_oldest_job_age_seconds`,
   `maverick_job_duration_ms`, `maverick_job_failures_total`,
   `maverick_job_recoveries_total`, `maverick_batch_spend_usd`, and
-  `maverick_affinity_decisions_total` (D44). There is no metrics endpoint to scrape. The proxy exports its own records with `MAVERICK_PROXY_OTLP_ENDPOINT`
+  `maverick_affinity_decisions_total` (D44). Each finished benchmark batch also records
+  `maverick.batch.duration_seconds`, `maverick.batch.runs`, `maverick.batch.cells_skipped`,
+  `maverick.batch.spend_usd`, and `maverick.batch.chain_lag_seconds`. See "Batch metrics"
+  in `docs/architecture/observability.md`, and the example dashboard
+  `docs/ops/grafana/nightly.json`. There is no metrics endpoint to scrape. The proxy exports its own records with `MAVERICK_PROXY_OTLP_ENDPOINT`
   (D31).
 - **The proxy** (`crates/maverick-proxy`) is a separate binary and deployable. It has
   no database and no migrations. See "The proxy in production" below and

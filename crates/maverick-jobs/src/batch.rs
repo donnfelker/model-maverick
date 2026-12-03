@@ -736,13 +736,14 @@ pub async fn run_batch(
     if projection.runs == 0 {
         tracing::info!(job = kind.as_str(), night = %night, "batch has nothing to run");
         let mut tx = pool.begin().await?;
-        batches::record_batch_totals(&mut *tx, &batch_id, lease.worker_id(), None)
+        let ledger = batches::record_batch_totals(&mut *tx, &batch_id, lease.worker_id(), None)
             .await?
             .ok_or_else(|| BatchError::LeaseLost(batch_id.clone()))?;
         batches::finish_batch(&mut *tx, &batch_id, lease.worker_id(), BatchEnd::Completed)
             .await?
             .ok_or_else(|| BatchError::LeaseLost(batch_id.clone()))?;
         tx.commit().await?;
+        crate::metrics::batch_finished(kind, "completed", started.elapsed(), &ledger);
         return Ok(BatchOutcome::Ran(BatchOutput {
             completion_pct: 1.0,
             ..BatchOutput::default()
@@ -774,7 +775,7 @@ pub async fn run_batch(
         let spend = check_spend(pool, notifier, kind, night, &remaining, config.caps).await?;
         if !spend.allowed {
             let mut tx = pool.begin().await?;
-            batches::record_batch_totals(
+            let ledger = batches::record_batch_totals(
                 &mut *tx,
                 &batch_id,
                 lease.worker_id(),
@@ -786,6 +787,7 @@ pub async fn run_batch(
                 .await?
                 .ok_or_else(|| BatchError::LeaseLost(batch_id.clone()))?;
             tx.commit().await?;
+            crate::metrics::batch_finished(kind, "skipped", started.elapsed(), &ledger);
             output.refused = true;
             return Ok(BatchOutcome::Ran(output));
         }
@@ -869,7 +871,7 @@ pub async fn run_batch(
 
     // The failure tail and the outcome commit together (D11).
     let mut tx = pool.begin().await?;
-    batches::record_batch_totals(&mut *tx, &batch_id, lease.worker_id(), None)
+    let ledger = batches::record_batch_totals(&mut *tx, &batch_id, lease.worker_id(), None)
         .await?
         .ok_or_else(|| BatchError::LeaseLost(batch_id.clone()))?;
     batches::finish_batch(&mut *tx, &batch_id, lease.worker_id(), BatchEnd::Completed)
@@ -967,6 +969,7 @@ pub async fn run_batch(
         "batch complete"
     );
     crate::metrics::batch_spend(kind, output.actual_usd);
+    crate::metrics::batch_finished(kind, "completed", started.elapsed(), &ledger);
     Ok(BatchOutcome::Ran(output))
 }
 

@@ -22,6 +22,27 @@ The privacy acceptance suite (`maverick-acceptance`) points the engine's and the
 
 The engine records operational metrics at their producers (batch progress, spend, job outcomes, queue depth) through the same OTLP pipeline. Metric labels follow the same redaction rule: no prompt, no completion, no credential, and no unbounded customer value as a label.
 
+### Batch metrics
+
+Each benchmark batch (`nightly_smoke`, `weekly_sweep`) records five metrics when it finishes. A dashboard or an alert rule can watch the nights with them and never read the database. The batch watchdog and the nightly summary are the alerts that read the database.
+
+| Metric (OTLP) | Prometheus name | Type | Attributes | Value |
+|---|---|---|---|---|
+| `maverick.batch.duration_seconds` | `maverick_batch_duration_seconds` | histogram | `kind`, `status` | The wall-clock time of the delivery that finished the batch. `status` is `completed` or `skipped` (a spend refusal). |
+| `maverick.batch.runs` | `maverick_batch_runs_total` | counter | `kind`, `status` | The batch's runs by run status: `ok`, `provider_error`, `timeout`, or `parse_failure`. |
+| `maverick.batch.cells_skipped` | `maverick_batch_cells_skipped_total` | counter | `kind` | The planned cells that got no run. A refused batch skips every cell. |
+| `maverick.batch.spend_usd` | `maverick_batch_spend_usd_total` | counter | `kind`, `component` | The spend in USD. `component` is `runs` (the G8 guard's actual spend) or `judge` (grading spend). |
+| `maverick.batch.chain_lag_seconds` | `maverick_batch_chain_lag_seconds` | histogram | `kind` | The time from the batch's completion to its `drift_report` stamp, the end of its chain. |
+
+- The values come from the batch's ledger row, the same numbers `maverick batch status` prints. A redelivered batch that finds its window finished records nothing.
+- The Prometheus names assume the Collector's default name translation: dots become underscores, and a counter gets `_total`.
+- The two histograms have buckets from 1 second to 16 hours. The SDK default stops under 3 hours, which is shorter than a weekly sweep can run.
+- The attribute allowlist is `kind`, `status`, `capability`, and `component`. Each value comes from a fixed set. No batch metric uses `capability` yet. No batch metric carries a column id, a tenant id, a secret, or a prompt.
+- The acceptance test `crates/acceptance/tests/batch_metrics.rs` checks this. It points the engine's OTLP pipeline at the mock collector, runs a fake night through the whole job chain, and decodes the export. It checks each metric's name and attribute keys, and that no task prompt is in the export.
+- The older `maverick_batch_spend_usd` histogram (one point per batch, run spend only) stays as it is.
+
+`docs/ops/grafana/nightly.json` is an example Grafana dashboard over the Prometheus names. Import it and pick the Prometheus data source that the Collector writes to. It shows the finished batches by status, the duration and chain lag p95, the runs by status, the failed run share, the spend by component, and the skipped cells. A `kind` variable filters every panel.
+
 ## Alerts
 
 `maverick-alerts` turns operational conditions (a regression, a spend-cap trip, a failed batch) into alert rows and delivers them by SMTP (`MAVERICK_SMTP_URL`) and by a signed HMAC webhook (`MAVERICK_ALERTS_WEBHOOK_URL`, `MAVERICK_ALERTS_WEBHOOK_SECRET`). Alerts are the human-facing side of observability, separate from the trace and metric streams a collector ingests.

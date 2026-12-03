@@ -156,6 +156,9 @@ pub async fn drift_report(
         drift::set_batch_night(&mut *tx, batch_id, night).await?;
     }
     tx.commit().await?;
+    if let Some(batch_id) = &args.batch_id {
+        record_chain_lag(pool, batch_id).await;
+    }
 
     let output = DriftReportOutput {
         night: args.night.clone(),
@@ -173,6 +176,27 @@ pub async fn drift_report(
         "drift_report complete"
     );
     Ok(DriftReportOutcome::Reported(output))
+}
+
+/// `maverick.batch.chain_lag_seconds` for the batch this report stamped (bead y7zj.2.6):
+/// its completion to its `drift_reported_at`. A failed read only skips the metric.
+async fn record_chain_lag(pool: &PgPool, batch_id: &str) {
+    match batches::get_batch_by_id(pool, batch_id).await {
+        Ok(batch) => {
+            if let (Some(completed), Some(reported)) = (batch.completed_at, batch.drift_reported_at)
+            {
+                let lag = (reported - completed).to_std().unwrap_or_default();
+                crate::metrics::chain_lag(&batch.kind, lag);
+            }
+        }
+        Err(error) => {
+            tracing::warn!(
+                batch_id = %batch_id,
+                error = %error,
+                "drift_report: chain lag metric skipped"
+            );
+        }
+    }
 }
 
 /// The cell key of a series row.

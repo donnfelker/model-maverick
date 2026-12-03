@@ -38,7 +38,7 @@ static SCHEMA: LazyLock<Schema> = LazyLock::new(|| {
     }))
 });
 
-/// `(metric, sorted labels, value)`: a sum's value, or a histogram's count.
+/// `(metric, sorted labels, value)`: a sum's value (u64 or f64), or a histogram's count.
 type Point = (String, Vec<(String, String)>, f64);
 
 fn points(exported: &[ResourceMetrics]) -> Vec<Point> {
@@ -59,6 +59,11 @@ fn points(exported: &[ResourceMetrics]) -> Vec<Point> {
                         for p in sum.data_points() {
                             #[allow(clippy::cast_precision_loss)]
                             out.push((name.clone(), labels(p.attributes()), p.value() as f64));
+                        }
+                    }
+                    AggregatedMetrics::F64(MetricData::Sum(sum)) => {
+                        for p in sum.data_points() {
+                            out.push((name.clone(), labels(p.attributes()), p.value()));
                         }
                     }
                     AggregatedMetrics::F64(MetricData::Histogram(histogram)) => {
@@ -272,10 +277,65 @@ async fn job_metrics_are_recorded_with_fixed_labels() {
         ),
         Some(1.0)
     );
-    // D19: the labels are fixed names only.
-    for (_, labels, _) in &exported {
+    // Bead y7zj.2.6: the batch metrics, from the ledger of the one-run night.
+    let smoke = ("kind", "nightly_smoke");
+    assert_eq!(
+        value(
+            &exported,
+            "maverick.batch.duration_seconds",
+            &[smoke, ("status", "completed")]
+        ),
+        Some(1.0),
+        "one finished batch"
+    );
+    for (status, runs) in [
+        ("ok", 1.0),
+        ("provider_error", 0.0),
+        ("timeout", 0.0),
+        ("parse_failure", 0.0),
+    ] {
+        assert_eq!(
+            value(
+                &exported,
+                "maverick.batch.runs",
+                &[smoke, ("status", status)]
+            ),
+            Some(runs),
+            "runs {status}"
+        );
+    }
+    assert_eq!(
+        value(&exported, "maverick.batch.cells_skipped", &[smoke]),
+        Some(0.0)
+    );
+    // 100 tokens in at $3/Mtok and 10 out at $15/Mtok; no judge.
+    let runs_usd = value(
+        &exported,
+        "maverick.batch.spend_usd",
+        &[smoke, ("component", "runs")],
+    )
+    .expect("run spend");
+    assert!((runs_usd - 0.000_45).abs() < 1e-12, "{runs_usd}");
+    assert_eq!(
+        value(
+            &exported,
+            "maverick.batch.spend_usd",
+            &[smoke, ("component", "judge")]
+        ),
+        Some(0.0)
+    );
+    // D19: the labels are fixed names only. The batch metrics use kind, status, and
+    // component (bead y7zj.2.6).
+    for (name, labels, _) in &exported {
         for (key, _) in labels {
-            assert!(matches!(key.as_str(), "kind" | "outcome"), "label {key}");
+            if name.starts_with("maverick.batch.") {
+                assert!(
+                    matches!(key.as_str(), "kind" | "status" | "component"),
+                    "{name} label {key}"
+                );
+            } else {
+                assert!(matches!(key.as_str(), "kind" | "outcome"), "label {key}");
+            }
         }
     }
     pool.close().await;

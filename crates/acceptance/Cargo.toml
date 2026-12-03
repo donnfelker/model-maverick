@@ -30,3 +30,13 @@ sqlx = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+# The batch metrics suite (bead y7zj.2.6): a fake night through the job chain, then the
+# mock collector's OTLP metric exports decoded with the exporter's own message types.
+graphile_worker = { workspace = true }
+maverick-jobs = { workspace = true }
+maverick-runner = { workspace = true }
+opentelemetry-proto = { version = "0.33", default-features = false, features = [
+    "gen-tonic-messages",
+    "metrics",
+] }
+prost = "0.14"
