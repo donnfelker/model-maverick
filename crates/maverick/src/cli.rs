@@ -10,7 +10,7 @@ use crate::flags::{FlagSet, Parsed};
 use crate::logging::{Output, with_logger};
 
 /// The main usage text (Go's text plus the D50 `upgrade` command and `--version` flag, and
-/// the D49 `key` and `matrix` commands; `demo-run` and `spend` are hidden).
+/// the D49 `key` and `matrix` commands; `demo-run`, `spend`, and `batch` are hidden).
 pub const MAIN_USAGE: &str = "Usage: maverick <command> [flags]
 
 Commands:
@@ -126,6 +126,7 @@ pub fn run(
         "key" => key(rest, lookup, stdout, stderr),
         "matrix" => matrix(rest, lookup, stdout, stderr),
         "spend" => spend(rest, lookup, stdout, stderr),
+        "batch" => crate::batch::command(rest, lookup, stdout, stderr),
         "mcp-stdio" => mcp_stdio(rest, lookup, stderr),
         "--version" => version(rest, stdout, stderr),
         other => {

@@ -166,6 +166,16 @@ curl http://localhost:8090/v1/chat/completions \
   -d '{"model":"maverick/auto","messages":[{"role":"user","content":"Hello"}]}'
 ```
 
+Operators read the nightly ledger and run one night by hand with the hidden `batch` command
+(`docs/operations.md`, "Batch status and reruns"). It reads the same settings as `serve`, and
+a running worker executes the night:
+
+```bash
+cargo run -p maverick -- batch status --last 14
+cargo run -p maverick -- batch run --kind nightly_smoke --window 2026-07-01 --dry-run
+cargo run -p maverick -- batch run --kind nightly_smoke --window 2026-07-01
+```
+
 ## Testing
 
 All tests run through the tiers in [`scripts/ci.sh`](scripts/ci.sh):

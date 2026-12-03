@@ -724,6 +724,35 @@ with `--api-only`, or run them alone with `--worker-only` (exactly one such proc
 - **No lost failure tail (D11):** the failure alert and the follow-up rebuild are written in
   the same transaction that records the batch outcome.
 
+### Batch status and reruns (D55)
+
+The hidden `maverick batch` command shows the nightly ledger and runs one night by hand.
+
+- `maverick batch status [--kind nightly_smoke|weekly_sweep] [--last N] [--json]` prints
+  the last N batches (default 7, at most 200), newest first. Each row has the window, the
+  kind, the status (with the refusal reason of a skipped batch), the attempt, the runs by
+  result, the run and judge spend, the projection, and the follow-up stages done
+  (`rebuild`, `regression_scan`, `calibration`, `drift_report`, `export`). `--json` prints
+  the `GET /internal/v1/batches` objects as one array (`docs/api.md`).
+- `maverick batch run --kind nightly_smoke|weekly_sweep --window YYYY-MM-DD [--dry-run]`
+  enqueues the batch's real job for that night. A `weekly_sweep` window is the ISO week of
+  the night. The job key is the one the cron trigger uses. So a second run, or that
+  night's cron firing, keeps one queued job, and the batch lease keeps the window to one
+  batch. The worker (`serve` or `serve --worker-only`) runs the job and its chain, and
+  the batch checks the G8 caps as a scheduled batch does. `--dry-run` prints the
+  `spend preview` report and enqueues nothing.
+- `batch run` refuses a finished window with exit 2: its batch is `completed`, or
+  `skipped` by the spend guard. A skipped night does not run again, so raise the cap
+  before the next night. It also refuses on a replica (`batch run needs
+  MAVERICK_ROLE=origin`). Other usage errors exit 2, and configuration or database
+  failures exit 1.
+
+```sh
+kamal app exec --roles=web --primary "batch status --last 14"
+kamal app exec --roles=web --primary "batch run --kind nightly_smoke --window YYYY-MM-DD --dry-run"
+kamal app exec --roles=web --primary "batch run --kind nightly_smoke --window YYYY-MM-DD"
+```
+
 ## Live provider smoke test
 
 Spec §15 allows one test to call real providers: an opt-in, spend-capped live smoke. It is

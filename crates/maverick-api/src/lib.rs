@@ -26,6 +26,7 @@ pub mod version;
 
 pub use health::HealthState;
 pub use internal::InternalSettings;
+pub use internal::batches::entry as batch_object;
 pub use recommend::{AffinitySettings, RecommendConfig, RecommendError, Recommended, recommend};
 
 /// D49: replicas report their imported matrix, origins their active corpus.

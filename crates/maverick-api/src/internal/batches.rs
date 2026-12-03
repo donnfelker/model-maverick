@@ -264,8 +264,9 @@ fn page(mut rows: Vec<Batch>, limit: i32) -> (Vec<Batch>, JsonValue) {
 // ---- body ----
 
 /// One batch: identity and status, then the lease, the ledger counts and spend, the
-/// refusal reason, and each chain stage's time (`null` until the stage ran).
-fn entry(batch: &Batch) -> JsonValue {
+/// refusal reason, and each chain stage's time (`null` until the stage ran). The list and
+/// the detail return this object, and `maverick batch status --json` prints it.
+pub fn entry(batch: &Batch) -> JsonValue {
     object(vec![
         ("id", string(&batch.id)),
         ("kind", string(&batch.kind)),

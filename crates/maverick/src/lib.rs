@@ -7,6 +7,7 @@
 //! `demo-run` 3.13, `mcp-stdio` the MCP stdio bead); until then they stop after config
 //! loading with an explicit "not implemented yet" error.
 
+mod batch;
 mod cli;
 mod corpus;
 mod demo;
@@ -21,6 +22,7 @@ mod spend;
 pub mod upgrade;
 pub mod version;
 
+pub use batch::BATCH_USAGE;
 pub use cli::{CORPUS_USAGE, KEY_USAGE, MAIN_USAGE, MATRIX_USAGE, SPEND_USAGE, run, run_with_env};
 pub use logging::Output;
 pub use matrix::NO_ACTIVE_BUNDLE;
