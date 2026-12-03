@@ -269,7 +269,7 @@ pub(crate) async fn operator_prompt_handler(
         return internal_error();
     };
     let capturer = api.recommend().capture.as_deref();
-    let result = operator_read_prompt(pool, capturer, &actor.0, &id, Utc::now()).await;
+    let result = operator_read_prompt(pool, capturer, &actor.label, &id, Utc::now()).await;
     respond("GET", &path, result)
 }
 

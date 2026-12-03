@@ -1042,8 +1042,25 @@ curl -s http://localhost:8081/internal/v1/alerts \
 ```
 
 Every successful write logs one INFO audit line: `msg="internal provisioning
-write"`, `audit=true`, `actor=<label>`, `action=<dotted.action>` (for example
-`tenant.create`, `api_key.issue`, `column.update`), and the subject ids.
+write"`, `audit=true`, `actor=<label>`, `acting_party=<value>` when the request
+sent one, `action=<dotted.action>` (for example `tenant.create`,
+`api_key.issue`, `column.update`), and the subject ids.
+
+**Acting party** (v1.1 spec §4.4, D54): a request may send
+`X-Maverick-Acting-Party`, an opaque value of at most 200 characters that names
+the person or system behind the call. Rails sends `user_<id>@acct_<id>`. The
+engine does not interpret it. It writes the value verbatim as `acting_party`,
+right after `actor`, in the audit line of each write the request makes. An
+absent or empty header leaves the field out. A value over 200 characters, or
+one that is not UTF-8 text, is `422 invalid_request` on every internal route,
+after the token check and before routing, so nothing is written:
+
+```json
+{"error":{"code":"invalid_request","message":"X-Maverick-Acting-Party must be text of at most 200 characters","details":{"header":"X-Maverick-Acting-Party"}}}
+```
+
+With a repeated header, the first value counts. The value goes into no span,
+no `request` log line, and no other log field.
 
 A route with a tenant `{id}` looks the tenant up before it reads the body. An
 unknown tenant is `404 not_found` (`tenant <id> does not exist`).

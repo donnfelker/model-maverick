@@ -398,7 +398,7 @@ async fn create_tenant(api: &ApiState, actor: &InternalActor, request: Request) 
         .map_err(|response| Failure::Response(Box::new(response)))?;
     let name = decode_name(&body, "createTenantRequest", "name")?;
     let db = pool_of(api)?;
-    let tenant = provision::create_tenant(db, &actor.0, &name).await?;
+    let tenant = provision::create_tenant(db, actor.audit(), &name).await?;
     Ok(json(StatusCode::CREATED, &summary(db, &tenant).await?))
 }
 
@@ -461,9 +461,9 @@ async fn change_status(api: &ApiState, actor: &InternalActor, id: &str, status: 
     let tenant = tenant_or_404(db, id).await?;
     let tenant = tenancy::update_tenant(db, id, &tenant.name, status).await?;
     if status == "suspended" {
-        audit::tenant_suspend(&actor.0, id, status);
+        audit::tenant_suspend(actor.audit(), id, status);
     } else {
-        audit::tenant_activate(&actor.0, id, status);
+        audit::tenant_activate(actor.audit(), id, status);
     }
     Ok(json(StatusCode::OK, &summary(db, &tenant).await?))
 }
@@ -489,7 +489,7 @@ async fn mint(api: &ApiState, actor: &InternalActor, id: &str, request: Request)
         .await
         .map_err(|response| Failure::Response(Box::new(response)))?;
     let (name, scope) = decode_issue_key(&body)?;
-    let key = provision::issue_key(db, &actor.0, id, &name, scope).await?;
+    let key = provision::issue_key(db, actor.audit(), id, &name, scope).await?;
     Ok(json(StatusCode::CREATED, &provision::issued_json(&key)))
 }
 
@@ -521,7 +521,7 @@ async fn revoke(api: &ApiState, actor: &InternalActor, id: &str) -> Handled {
         }
         Err(error) => return Err(error.into()),
     };
-    let key = provision::revoke_key(db, &actor.0, key).await?;
+    let key = provision::revoke_key(db, actor.audit(), key).await?;
     Ok(json(StatusCode::OK, &api_key_json(&key)))
 }
 
@@ -589,9 +589,9 @@ async fn replace(
         .map_err(|response| Failure::Response(Box::new(response)))?;
     let replaced = config::put(resource, db, id, &body).await?;
     match resource {
-        Resource::Pools => audit::pools_replace(&actor.0, id, replaced.count),
-        Resource::Weights => audit::weights_replace(&actor.0, id, replaced.count),
-        Resource::Constraints => audit::constraints_replace(&actor.0, id),
+        Resource::Pools => audit::pools_replace(actor.audit(), id, replaced.count),
+        Resource::Weights => audit::weights_replace(actor.audit(), id, replaced.count),
+        Resource::Constraints => audit::constraints_replace(actor.audit(), id),
     }
     Ok(response_with_json(
         StatusCode::OK,
@@ -636,7 +636,7 @@ async fn replace_limits(
         None => tenant,
         Some(quota) => tenancy::set_tenant_classification_quota(db, id, quota).await?,
     };
-    audit::limits_replace(&actor.0, id);
+    audit::limits_replace(actor.audit(), id);
     let effective = tenant.classification_quota_override.map_or(
         i64::from(api.internal().default_classification_quota),
         i64::from,
@@ -1282,7 +1282,7 @@ async fn insert_column(api: &ApiState, actor: &InternalActor, request: Request) 
     let prepared = prepare_column(api, input).await?;
     let column = write_column(pool_of(api)?, api, &prepared).await?;
     audit::column_create(
-        &actor.0,
+        actor.audit(),
         &column.id,
         &column.provider,
         &column.model_id,
@@ -1568,7 +1568,7 @@ async fn change_column(
             column.param_constraints.get(),
         );
     }
-    audit::column_update(&actor.0, id, &column.status);
+    audit::column_update(actor.audit(), id, &column.status);
     retention_downgrade_alerts(api, db, &stored, &column, now).await?;
     classifier_evidence_alert(api, db, now).await?;
     Ok(json(StatusCode::OK, &column_json(&column)?))
@@ -1728,7 +1728,7 @@ async fn activate_version(api: &ApiState, actor: &InternalActor, request: Reques
         Err(error) => return Err(Failure::Internal(error.to_string())),
     }
     let row = corpus::get_corpus_version(db, &version).await?;
-    audit::corpus_activate(&actor.0, &version);
+    audit::corpus_activate(actor.audit(), &version);
     Ok(json(
         StatusCode::OK,
         &object(vec![

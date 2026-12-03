@@ -33,7 +33,10 @@ then, the same seam is how the human operator provisions tenants by hand.
   corpus version ([Capability matrix](capability-matrix.md)).
 - **Every write leaves a trail.** All provisioning writes emit structured
   audit log entries naming the actor label — the operator's actions are as
-  accountable as tenants' requests.
+  accountable as tenants' requests. A call may also name the person behind
+  it with `X-Maverick-Acting-Party` (at most 200 characters; v1.1 spec §4.4,
+  D54). The line then carries that value verbatim as `acting_party`, beside
+  the label, so an audit line leads back to a user in the Rails session log.
 - **The dependency points one way.** Rails will call the engine to
   provision; the recommend path never calls Rails. An outage in the product
   shell cannot touch recommendation traffic. One org maps to one engine

@@ -43,7 +43,9 @@ problem (v1.1), across [one seam](internal-provisioning.md).
   API keys and is the only surface the deployment proxy exposes. The
   internal listener speaks operator tokens — a comma-separated,
   label-tagged list to allow rotation, compared in constant time, with the
-  label recorded as the acting party in audit logs. Internal callers are
+  label recorded as the `actor` in audit logs. A call may add
+  `X-Maverick-Acting-Party` (at most 200 characters), which the audit line
+  records verbatim as `acting_party` (v1.1 spec §4.4, D54). Internal callers are
   root; there is no tenant scoping inside the seam. (As built, the full
   `label:secret` string is the bearer token.)
 - **What is deliberately absent:** users, sessions, passwords, orgs,

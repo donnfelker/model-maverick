@@ -465,6 +465,33 @@ async fn every_endpoint_answers_413_over_the_body_cap() {
     }
 }
 
+/// D54: every internal route, `/health/detail` included, answers `422 invalid_request` to
+/// an `X-Maverick-Acting-Party` over 200 characters. The check follows the token check and
+/// precedes routing, so it needs no store.
+#[tokio::test]
+async fn every_internal_endpoint_answers_422_for_an_overlong_acting_party() {
+    let routers = routers(authenticated(), 1000, ApiState::detached());
+    let too_long = "a".repeat(maverick_api::ACTING_PARTY_MAX_CHARS + 1);
+    for endpoint in ENDPOINTS.iter().filter(|e| e.internal) {
+        let request = Request::builder()
+            .method(endpoint.method)
+            .uri(endpoint.path)
+            .header("content-type", "application/json")
+            .header("authorization", OPS)
+            .header(maverick_api::ACTING_PARTY_HEADER, too_long.as_str())
+            .body(Body::from(endpoint.body))
+            .unwrap();
+        let response = routers.1.clone().oneshot(request).await.unwrap();
+        let status = response.status().as_u16();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(
+            (status, code(&String::from_utf8_lossy(&bytes))),
+            (422, "invalid_request".to_owned()),
+            "{endpoint:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn every_store_backed_endpoint_answers_500_when_the_store_fails() {
     let routers = routers(authenticated(), 1000, api_on_unreachable_store());
@@ -1174,6 +1201,14 @@ fn middleware() -> BTreeMap<Pair, Evidence> {
                 413,
                 "payload_too_large",
                 "every_endpoint_answers_413_over_the_body_cap",
+            );
+        }
+        if endpoint.internal {
+            add(
+                endpoint,
+                422,
+                "invalid_request",
+                "every_internal_endpoint_answers_422_for_an_overlong_acting_party",
             );
         }
         if endpoint.store {

@@ -482,7 +482,7 @@ async fn identity_and_actor_are_absent_until_set_and_round_trip() {
     );
 
     async fn echo_actor(actor: Option<Extension<InternalActor>>) -> String {
-        actor.map_or_else(|| "none".to_owned(), |Extension(a)| a.0)
+        actor.map_or_else(|| "none".to_owned(), |Extension(a)| a.label)
     }
     let bare = Router::new().route("/", any(echo_actor));
     assert_eq!(authorized(&bare, None).await, (200, "none".to_owned()));
@@ -504,7 +504,7 @@ async fn identity_and_actor_are_absent_until_set_and_round_trip() {
 #[tokio::test]
 async fn internal_auth_answers_the_go_steps() {
     async fn echo_actor(Extension(actor): Extension<InternalActor>) -> String {
-        actor.0
+        actor.label
     }
     let case = case(&MIDDLEWARE, "internal-auth");
     let tokens: Vec<String> = case["given"]["tokens"]

@@ -134,7 +134,7 @@ use axum::{
     Router,
     body::{Body, to_bytes},
     extract::{Request, State},
-    http::{HeaderValue, Response, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Response, StatusCode, header},
     middleware::{self, Next},
     routing::any,
 };
@@ -357,9 +357,54 @@ pub struct Identity {
     pub scope: KeyScope,
 }
 
-/// Identity attached to an authenticated internal request.
+/// Identity attached to an authenticated internal request: the matching token's label,
+/// and the request's `X-Maverick-Acting-Party` when it sent one (v1.1 spec §4.4, D54).
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct InternalActor(pub String);
+pub struct InternalActor {
+    pub label: String,
+    pub acting_party: Option<String>,
+}
+
+impl InternalActor {
+    /// The actor an audit line records.
+    pub fn audit(&self) -> audit::Actor<'_> {
+        audit::Actor {
+            label: &self.label,
+            acting_party: self.acting_party.as_deref(),
+        }
+    }
+}
+
+/// The seam header that names the person or system behind a call (v1.1 spec §4.4).
+pub const ACTING_PARTY_HEADER: &str = "X-Maverick-Acting-Party";
+
+/// The longest `X-Maverick-Acting-Party` value, in characters.
+pub const ACTING_PARTY_MAX_CHARS: usize = 200;
+
+/// `X-Maverick-Acting-Party` (v1.1 spec §4.4, D54): opaque attribution, recorded
+/// verbatim. Absent or empty is none. Only its length is checked: a value longer than
+/// [`ACTING_PARTY_MAX_CHARS`] characters, or one that is not UTF-8 text and so cannot be
+/// recorded verbatim, is `422 invalid_request`. A repeated header uses the first value.
+fn acting_party(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
+    let Some(value) = headers.get(ACTING_PARTY_HEADER) else {
+        return Ok(None);
+    };
+    let invalid = || {
+        ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            ErrorCode::InvalidRequest,
+            format!(
+                "{ACTING_PARTY_HEADER} must be text of at most {ACTING_PARTY_MAX_CHARS} characters"
+            ),
+        )
+        .detail("header", ACTING_PARTY_HEADER)
+    };
+    let text = std::str::from_utf8(value.as_bytes()).map_err(|_| invalid())?;
+    if text.chars().count() > ACTING_PARTY_MAX_CHARS {
+        return Err(invalid());
+    }
+    Ok((!text.is_empty()).then(|| text.to_owned()))
+}
 
 /// The result of authenticating a public API key.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -918,9 +963,16 @@ pub async fn internal_auth(
         if let Some(log) = request.extensions().get::<observe::RequestLog>() {
             log.set_actor(label);
         }
-        request
-            .extensions_mut()
-            .insert(InternalActor(label.to_owned()));
+        // After authentication, so an unknown caller still learns only `401`; before
+        // routing, so every internal route answers the same `422`.
+        let acting_party = match acting_party(request.headers()) {
+            Ok(acting_party) => acting_party,
+            Err(error) => return error.into_response(),
+        };
+        request.extensions_mut().insert(InternalActor {
+            label: label.to_owned(),
+            acting_party,
+        });
         next.run(request).await
     } else {
         internal_unauthorized()
@@ -1201,7 +1253,7 @@ mod tests {
     async fn actor_handler(Extension(actor): Extension<InternalActor>) -> Response<Body> {
         response_with_json(
             StatusCode::OK,
-            format!(r#"{{"actor":"{}"}}"#, actor.0).into_bytes(),
+            format!(r#"{{"actor":"{}"}}"#, actor.label).into_bytes(),
         )
     }
 
@@ -1507,6 +1559,82 @@ mod tests {
                 format!(r#"{{"actor":"{expected_actor}"}}"#).into_bytes()
             );
         }
+    }
+
+    /// D54: the acting party is opaque, kept verbatim, and checked only for length (in
+    /// characters, not bytes). Empty is none; the first of repeated headers wins.
+    #[test]
+    fn the_acting_party_is_verbatim_and_at_most_200_characters() {
+        let parse = |values: &[&[u8]]| {
+            let mut headers = HeaderMap::new();
+            for value in values {
+                headers.append(
+                    "x-maverick-acting-party",
+                    HeaderValue::from_bytes(value).unwrap(),
+                );
+            }
+            acting_party(&headers).map_err(|error| error.into_response().status())
+        };
+        let longest = "é".repeat(ACTING_PARTY_MAX_CHARS);
+        assert_eq!(parse(&[]), Ok(None));
+        assert_eq!(parse(&[b""]), Ok(None));
+        assert_eq!(
+            parse(&[b"user_01J@acct_01K"]),
+            Ok(Some("user_01J@acct_01K".to_owned()))
+        );
+        assert_eq!(
+            parse(&[b" spaced  out\t"]),
+            Ok(Some(" spaced  out\t".to_owned()))
+        );
+        assert_eq!(parse(&[b"first", b"second"]), Ok(Some("first".to_owned())));
+        assert_eq!(parse(&[longest.as_bytes()]), Ok(Some(longest.clone())));
+        let too_long = format!("{longest}x");
+        assert_eq!(
+            parse(&[too_long.as_bytes()]),
+            Err(StatusCode::UNPROCESSABLE_ENTITY)
+        );
+        assert_eq!(
+            parse(&[&[b'a', 0xff, b'b']]),
+            Err(StatusCode::UNPROCESSABLE_ENTITY)
+        );
+    }
+
+    /// D54: an unknown token is `401` whatever the header says; a known one with an
+    /// over-long acting party is the byte-exact `422`.
+    #[tokio::test]
+    async fn internal_auth_refuses_an_overlong_acting_party_after_authentication() {
+        let state = AuthState::new(
+            Arc::new(StaticAuthBackend::missing()),
+            tokens(),
+            RateLimiter::new(300),
+        );
+        let app = internal_auth_test_app(state);
+        let send = |authorization: &'static str, party: String| {
+            app.clone().oneshot(
+                Request::builder()
+                    .uri("/")
+                    .header(header::AUTHORIZATION, authorization)
+                    .header(ACTING_PARTY_HEADER, party)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+        };
+        let too_long = "a".repeat(ACTING_PARTY_MAX_CHARS + 1);
+
+        let response = send("Bearer ops:wrong", too_long.clone()).await.unwrap();
+        assert_eq!(body(response).await, body(internal_unauthorized()).await);
+
+        let response = send("Bearer ops:alpha", too_long).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            String::from_utf8(body(response).await).unwrap(),
+            "{\"error\":{\"code\":\"invalid_request\",\"message\":\"X-Maverick-Acting-Party must be text of at most 200 characters\",\"details\":{\"header\":\"X-Maverick-Acting-Party\"}}}\n"
+        );
+
+        let response = send("Bearer ops:alpha", "a".repeat(ACTING_PARTY_MAX_CHARS))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
     }
 
     #[test]

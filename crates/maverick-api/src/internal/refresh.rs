@@ -295,7 +295,7 @@ async fn refresh(api: &ApiState, actor: &InternalActor, request: Request) -> Han
         tx.commit().await?;
         for column in &enrolled {
             audit::column_create(
-                &actor.0,
+                actor.audit(),
                 &column.id,
                 &column.provider,
                 &column.model_id,

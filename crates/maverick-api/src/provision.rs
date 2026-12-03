@@ -116,7 +116,13 @@ async fn insert_key<'e>(
 
 /// `POST /internal/v1/tenants` (§7.1): a tenant with the default pool, in one
 /// transaction, then the `tenant.create` audit line.
-pub async fn create_tenant(db: &PgPool, actor: &str, name: &str) -> sqlx::Result<tenancy::Tenant> {
+/// `actor` is a label (`cli:<user>`, `bootstrap`) or a seam [`audit::Actor`] (D54).
+pub async fn create_tenant<'a>(
+    db: &PgPool,
+    actor: impl Into<audit::Actor<'a>>,
+    name: &str,
+) -> sqlx::Result<tenancy::Tenant> {
+    let actor = actor.into();
     let mut tx = db.begin().await?;
     let (tenant, columns) = insert_tenant(&mut tx, name).await?;
     tx.commit().await?;
@@ -126,13 +132,14 @@ pub async fn create_tenant(db: &PgPool, actor: &str, name: &str) -> sqlx::Result
 
 /// `POST /internal/v1/tenants/{id}/api-keys` (§7.4): a new key for `tenant_id` with
 /// `scope` (v1.1 §4.1, D53), then the `api_key.issue` audit line.
-pub async fn issue_key(
+pub async fn issue_key<'a>(
     db: &PgPool,
-    actor: &str,
+    actor: impl Into<audit::Actor<'a>>,
     tenant_id: &str,
     name: &str,
     scope: KeyScope,
 ) -> sqlx::Result<IssuedKey> {
+    let actor = actor.into();
     let key = insert_key(db, tenant_id, name, scope).await?;
     audit::api_key_issue(actor, tenant_id, &key.id, name, &key.last4, scope);
     Ok(key)
@@ -140,11 +147,12 @@ pub async fn issue_key(
 
 /// `DELETE /internal/v1/api-keys/{id}` (§7.5): idempotent. A revoked key stays as it is,
 /// and the `api_key.revoke` audit line is written either way.
-pub async fn revoke_key(
+pub async fn revoke_key<'a>(
     db: &PgPool,
-    actor: &str,
+    actor: impl Into<audit::Actor<'a>>,
     key: tenancy::ApiKey,
 ) -> sqlx::Result<tenancy::ApiKey> {
+    let actor = actor.into();
     let key = if key.status == "revoked" {
         key
     } else {
@@ -171,9 +179,9 @@ pub async fn bootstrap(conn: &mut PgConnection, name: &str) -> sqlx::Result<Opti
     let (tenant, columns) = insert_tenant(&mut tx, name).await?;
     let key = insert_key(&mut *tx, &tenant.id, BOOTSTRAP_KEY_NAME, KeyScope::Full).await?;
     tx.commit().await?;
-    audit::tenant_create(BOOTSTRAP_ACTOR, &tenant.id, name, columns);
+    audit::tenant_create(BOOTSTRAP_ACTOR.into(), &tenant.id, name, columns);
     audit::api_key_issue(
-        BOOTSTRAP_ACTOR,
+        BOOTSTRAP_ACTOR.into(),
         &tenant.id,
         &key.id,
         &key.name,

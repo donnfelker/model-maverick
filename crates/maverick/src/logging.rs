@@ -368,9 +368,18 @@ mod tests {
     #[test]
     fn audit_lines_carry_counts_and_json_fields() {
         let out = capture(|| {
-            maverick_api::audit::tenant_create("ops", "ten_1", "Acme", 2);
-            maverick_api::audit::weights_replace("rails", "ten_1", 1);
-            maverick_api::audit::tenant_suspend("ops", "ten_1", "suspended");
+            maverick_api::audit::tenant_create("ops".into(), "ten_1", "Acme", 2);
+            maverick_api::audit::weights_replace("rails".into(), "ten_1", 1);
+            maverick_api::audit::tenant_suspend("ops".into(), "ten_1", "suspended");
+            // D54: the seam's acting party, verbatim, right after the actor.
+            maverick_api::audit::tenant_activate(
+                maverick_api::audit::Actor {
+                    label: "rails",
+                    acting_party: Some("user_01J@acct_01K <\"x\">"),
+                },
+                "ten_1",
+                "active",
+            );
             tracing::info!(
                 pool = ?maverick_api::audit::JsonField::of(&["gemini-3.1-pro/direct"]),
                 "judge pool unavailable"
@@ -383,6 +392,7 @@ mod tests {
                 r#"{"time":"<TS>","level":"INFO","msg":"internal provisioning write","audit":true,"actor":"ops","action":"tenant.create","tenant_id":"ten_1","name":"Acme","default_pool_columns":2}"#,
                 r#"{"time":"<TS>","level":"INFO","msg":"internal provisioning write","audit":true,"actor":"rails","action":"tenant.weights.replace","tenant_id":"ten_1","weights":1}"#,
                 r#"{"time":"<TS>","level":"INFO","msg":"internal provisioning write","audit":true,"actor":"ops","action":"tenant.suspend","tenant_id":"ten_1","status":"suspended"}"#,
+                r#"{"time":"<TS>","level":"INFO","msg":"internal provisioning write","audit":true,"actor":"rails","acting_party":"user_01J@acct_01K <\"x\">","action":"tenant.activate","tenant_id":"ten_1","status":"active"}"#,
                 r#"{"time":"<TS>","level":"INFO","msg":"judge pool unavailable","pool":["gemini-3.1-pro/direct"]}"#,
             ]
         );

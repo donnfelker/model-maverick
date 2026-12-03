@@ -1301,6 +1301,8 @@ On a replica (§14.4, D49), `POST /internal/v1/tenants`, suspend, activate, and 
 
 All provisioning writes append structured audit log entries (slog, `audit=true`).
 
+- Acting party (v1.1 spec §4.4, D54): a seam request may send `X-Maverick-Acting-Party`, an opaque value of at most 200 characters. Each audit line the request writes carries it verbatim as `acting_party`, right after `actor` (the token label). An absent or empty header leaves the field out. A longer value, or one that is not UTF-8 text, is `422 invalid_request` on every internal route, after the token check and before routing. The value is in no span and no other log field.
+
 ---
 
 ## 14. Configuration, deployment, observability

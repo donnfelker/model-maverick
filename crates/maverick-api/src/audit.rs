@@ -1,8 +1,9 @@
 //! The internal audit lines (reference Part 5 §10.2, §7): INFO `internal provisioning
-//! write` with `audit=true`, `actor` (the internal token label), `action`, then the
-//! action's subject pairs (counts for the default pool, pools, and weights). Handlers call
-//! these only after the write succeeded. [`JsonField`] carries a list or object attribute
-//! as raw JSON for other structured lines.
+//! write` with `audit=true`, `actor` (the internal token label), `acting_party` when the
+//! seam request named one (v1.1 spec §4.4, D54), `action`, then the action's subject
+//! pairs (counts for the default pool, pools, and weights). Handlers call these only after
+//! the write succeeded. [`JsonField`] carries a list or object attribute as raw JSON for
+//! other structured lines.
 
 use std::fmt;
 
@@ -53,12 +54,33 @@ fn escape_like_go(json: &str) -> String {
     out
 }
 
+/// Who made a provisioning write. `label` is the internal token's label (or `cli:<user>`,
+/// or `bootstrap`). `acting_party` is the seam's optional `X-Maverick-Acting-Party` value
+/// (v1.1 spec §4.4, D54), written verbatim beside it; `None` leaves the field out of the
+/// line, so a write without one logs exactly what it did before.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Actor<'a> {
+    pub label: &'a str,
+    pub acting_party: Option<&'a str>,
+}
+
+impl<'a> From<&'a str> for Actor<'a> {
+    /// An actor with no acting party: the CLI and the replica bootstrap.
+    fn from(label: &'a str) -> Self {
+        Actor {
+            label,
+            acting_party: None,
+        }
+    }
+}
+
 /// `tenant.create` (tenant_id, name, default_pool_columns: the default pool's column
 /// count).
-pub fn tenant_create(actor: &str, tenant_id: &str, name: &str, default_pool_columns: usize) {
+pub fn tenant_create(actor: Actor<'_>, tenant_id: &str, name: &str, default_pool_columns: usize) {
     tracing::info!(
         audit = true,
-        actor,
+        actor = actor.label,
+        acting_party = actor.acting_party,
         action = "tenant.create",
         tenant_id,
         name,
@@ -68,19 +90,20 @@ pub fn tenant_create(actor: &str, tenant_id: &str, name: &str, default_pool_colu
 }
 
 /// `tenant.suspend` (tenant_id, status).
-pub fn tenant_suspend(actor: &str, tenant_id: &str, status: &str) {
+pub fn tenant_suspend(actor: Actor<'_>, tenant_id: &str, status: &str) {
     tenant_status(actor, "tenant.suspend", tenant_id, status);
 }
 
 /// `tenant.activate` (tenant_id, status).
-pub fn tenant_activate(actor: &str, tenant_id: &str, status: &str) {
+pub fn tenant_activate(actor: Actor<'_>, tenant_id: &str, status: &str) {
     tenant_status(actor, "tenant.activate", tenant_id, status);
 }
 
-fn tenant_status(actor: &str, action: &str, tenant_id: &str, status: &str) {
+fn tenant_status(actor: Actor<'_>, action: &str, tenant_id: &str, status: &str) {
     tracing::info!(
         audit = true,
-        actor,
+        actor = actor.label,
+        acting_party = actor.acting_party,
         action,
         tenant_id,
         status,
@@ -90,7 +113,7 @@ fn tenant_status(actor: &str, action: &str, tenant_id: &str, status: &str) {
 
 /// `api_key.issue` (tenant_id, api_key_id, name, last4, and the v1.1 `scope`, D53).
 pub fn api_key_issue(
-    actor: &str,
+    actor: Actor<'_>,
     tenant_id: &str,
     api_key_id: &str,
     name: &str,
@@ -99,7 +122,8 @@ pub fn api_key_issue(
 ) {
     tracing::info!(
         audit = true,
-        actor,
+        actor = actor.label,
+        acting_party = actor.acting_party,
         action = "api_key.issue",
         tenant_id,
         api_key_id,
@@ -111,10 +135,11 @@ pub fn api_key_issue(
 }
 
 /// `api_key.revoke` (tenant_id, api_key_id).
-pub fn api_key_revoke(actor: &str, tenant_id: &str, api_key_id: &str) {
+pub fn api_key_revoke(actor: Actor<'_>, tenant_id: &str, api_key_id: &str) {
     tracing::info!(
         audit = true,
-        actor,
+        actor = actor.label,
+        acting_party = actor.acting_party,
         action = "api_key.revoke",
         tenant_id,
         api_key_id,
@@ -123,10 +148,11 @@ pub fn api_key_revoke(actor: &str, tenant_id: &str, api_key_id: &str) {
 }
 
 /// `tenant.pools.replace` (tenant_id, pools: the stored pool count).
-pub fn pools_replace(actor: &str, tenant_id: &str, pools: usize) {
+pub fn pools_replace(actor: Actor<'_>, tenant_id: &str, pools: usize) {
     tracing::info!(
         audit = true,
-        actor,
+        actor = actor.label,
+        acting_party = actor.acting_party,
         action = "tenant.pools.replace",
         tenant_id,
         pools,
@@ -135,10 +161,11 @@ pub fn pools_replace(actor: &str, tenant_id: &str, pools: usize) {
 }
 
 /// `tenant.weights.replace` (tenant_id, weights: the stored row count).
-pub fn weights_replace(actor: &str, tenant_id: &str, weights: usize) {
+pub fn weights_replace(actor: Actor<'_>, tenant_id: &str, weights: usize) {
     tracing::info!(
         audit = true,
-        actor,
+        actor = actor.label,
+        acting_party = actor.acting_party,
         action = "tenant.weights.replace",
         tenant_id,
         weights,
@@ -147,19 +174,20 @@ pub fn weights_replace(actor: &str, tenant_id: &str, weights: usize) {
 }
 
 /// `tenant.constraints.replace` (tenant_id).
-pub fn constraints_replace(actor: &str, tenant_id: &str) {
+pub fn constraints_replace(actor: Actor<'_>, tenant_id: &str) {
     tenant_only(actor, "tenant.constraints.replace", tenant_id);
 }
 
 /// `tenant.limits.replace` (tenant_id), for the Rust-only limits endpoint.
-pub fn limits_replace(actor: &str, tenant_id: &str) {
+pub fn limits_replace(actor: Actor<'_>, tenant_id: &str) {
     tenant_only(actor, "tenant.limits.replace", tenant_id);
 }
 
-fn tenant_only(actor: &str, action: &str, tenant_id: &str) {
+fn tenant_only(actor: Actor<'_>, action: &str, tenant_id: &str) {
     tracing::info!(
         audit = true,
-        actor,
+        actor = actor.label,
+        acting_party = actor.acting_party,
         action,
         tenant_id,
         "internal provisioning write"
@@ -168,7 +196,7 @@ fn tenant_only(actor: &str, action: &str, tenant_id: &str) {
 
 /// `column.create` (column_id, provider, model_id, endpoint, status).
 pub fn column_create(
-    actor: &str,
+    actor: Actor<'_>,
     column_id: &str,
     provider: &str,
     model_id: &str,
@@ -177,7 +205,8 @@ pub fn column_create(
 ) {
     tracing::info!(
         audit = true,
-        actor,
+        actor = actor.label,
+        acting_party = actor.acting_party,
         action = "column.create",
         column_id,
         provider,
@@ -189,10 +218,11 @@ pub fn column_create(
 }
 
 /// `column.update` (column_id, status).
-pub fn column_update(actor: &str, column_id: &str, status: &str) {
+pub fn column_update(actor: Actor<'_>, column_id: &str, status: &str) {
     tracing::info!(
         audit = true,
-        actor,
+        actor = actor.label,
+        acting_party = actor.acting_party,
         action = "column.update",
         column_id,
         status,
@@ -201,10 +231,11 @@ pub fn column_update(actor: &str, column_id: &str, status: &str) {
 }
 
 /// `corpus.activate` (corpus_version).
-pub fn corpus_activate(actor: &str, corpus_version: &str) {
+pub fn corpus_activate(actor: Actor<'_>, corpus_version: &str) {
     tracing::info!(
         audit = true,
-        actor,
+        actor = actor.label,
+        acting_party = actor.acting_party,
         action = "corpus.activate",
         corpus_version,
         "internal provisioning write"
