@@ -46,6 +46,88 @@ backup and restore test.
   bypass the firewall, so a bare `-p 8080:8080` would be public. Keep the `127.0.0.1::` form
   in any script you add.
 
+## The web app CI engine
+
+Bead `model-maverick-y7zj.5.7`. v1.1 spec §16: the web app's integration CI boots the real
+engine and Postgres, migrates, and runs its seam flows against it.
+`docker/compose.web-ci.yml` is that engine. Local development of the web app can use it too.
+
+```sh
+docker compose -f docker/compose.web-ci.yml up --build --wait   # healthy, then it returns
+docker compose -f docker/compose.web-ci.yml exec -T seed cat /tmp/seed.json
+docker compose -f docker/compose.web-ci.yml down
+```
+
+The project is named `maverick-web-ci`. It has four services:
+
+| Service | What it does |
+|---|---|
+| `postgres` | Postgres 16. The data is in tmpfs, so each new container is an empty database. |
+| `migrate` | `maverick migrate`, once. The engine starts after it exits 0. |
+| `engine` | `maverick serve`: the API and the worker. |
+| `seed` | Seeds the engine through the seam, then stays up. It is healthy once `/tmp/seed.json` exists and the engine answers `/up`. |
+
+`up --wait` returns when `postgres` and `seed` are healthy and `engine` is running. The
+image is `maverick:web-ci`, built from `docker/Dockerfile` (`--target engine`). Set
+`MAVERICK_WEB_CI_IMAGE` to run another engine image, for example a release.
+
+**What a web app test needs:**
+
+| Value | |
+|---|---|
+| Public listener | `http://127.0.0.1:8080` (`MAVERICK_WEB_CI_PUBLIC_PORT` changes the host port) |
+| Internal seam | `http://127.0.0.1:8081` (`MAVERICK_WEB_CI_INTERNAL_PORT` changes the host port) |
+| Internal token | `Authorization: Bearer web-ci:web-ci-internal-token-not-a-secret` |
+| Seeded tenant and read key | `/tmp/seed.json` in the `seed` container |
+
+Both ports bind 127.0.0.1 only. A port of `0` picks a free port, and
+`docker compose -f docker/compose.web-ci.yml port engine 8081` prints it.
+
+**The seed** (`docker/web-ci/seed.sh`) calls only the seam, as the web app does. It sends
+`X-Maverick-Acting-Party: web-ci-seed`, so the audit lines name it.
+1. Four catalog columns, one per provider: `web-ci-claude` (anthropic), `web-ci-gpt`
+   (openai), `web-ci-gemini` (google), and `web-ci-grok` (xai), each `direct` with list
+   pricing. It sets each one to `active`.
+2. The tenant `web-ci`. Creation gives it a `default` pool with the four active columns.
+   A tenant the web app provisions gets the same default pool.
+3. A read-scoped key for `web-ci`, named `web-ci-dashboard`.
+
+`/tmp/seed.json` is one line:
+
+```json
+{"tenant_id":"ten_01K...","tenant_name":"web-ci","read_key_id":"key_01K...","read_key":"mk_live_..."}
+```
+
+The seed log shows the ids, never the raw key. If the seed runs again against the same
+database, it finds `web-ci` by name and issues a new read key only.
+
+The engine logs two ERROR lines at boot: no column matches the classifier column, and
+none matches the judge pool. They are expected. The catalog is empty when the engine
+starts, and the seed adds columns after it. Prompt-path requests get the fallback
+classification.
+
+**No real provider and no real secret.** The engine has no provider key. Every provider
+base URL and the models.dev price URL is a closed port (`http://127.0.0.1:1`), so a
+benchmark, a classification, or a price sync fails fast and nothing leaves the host. The
+catalog has no measured cells, so recommendations have no scores. The worker keeps the
+default schedules, so a copy left up overnight still starts the 03:00 UTC nightly job.
+With no corpus and no provider key, it measures nothing. The internal token and
+the capture master key in the file are public test values. Never use them in a real
+environment.
+
+**The smoke** (`scripts/web-ci-smoke.sh`, CI's `db` tier) brings the project up under its
+own name with random ports and checks:
+- `/up`;
+- `GET /internal/v1/tenants`: 401 without the token, and the `web-ci` tenant with it;
+- the default pool holds the four columns;
+- the read key reads `GET /v1/models` and gets `403 insufficient_scope` on
+  `PUT /v1/config/weights`.
+
+```sh
+scripts/web-ci-smoke.sh                       # builds maverick:web-ci first
+WEB_CI_SKIP_BUILD=1 scripts/web-ci-smoke.sh   # reuses maverick:web-ci
+```
+
 ## Kamal 2
 
 - `config/deploy.yml`: the engine.

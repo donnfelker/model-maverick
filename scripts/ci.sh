@@ -166,10 +166,11 @@ run_fast() {
 
 run_db() {
     log_dir db
-    # Placeholder: the store and job tests on Postgres run today inside the fast tier's `cargo test --workspace`.
-    # This tier gets its own suite when one exists (API/proxy replay, e2e script).
-    echo "no separate db suite yet; its tests run in the fast tier (cargo test --workspace)" \
-        | tee "target/ci/db/placeholder.log"
+    # The store and job tests on Postgres run inside the fast tier's `cargo test --workspace`.
+    # The web app CI engine (bead y7zj.5.7): docker/compose.web-ci.yml builds the engine
+    # image, comes up healthy, seeds through the seam, and serves. Needs Docker. The image
+    # is a cold release build on a runner; the budget stops a hung run.
+    run_logged db web-ci-compose timeout --kill-after=30s 60m scripts/web-ci-smoke.sh
 }
 
 run_parity() {

@@ -1,0 +1,97 @@
+# A real engine for the web app's CI and local development (bead y7zj.5.7).
+# v1.1 spec §16: the web app's integration CI boots the engine image and Postgres,
+# migrates, and runs its seam flows against the real engine. docker/README.md, "The web
+# app CI engine", documents the services, the ports, the token, and the seed.
+#
+#   docker compose -f docker/compose.web-ci.yml up --build --wait
+#   docker compose -f docker/compose.web-ci.yml exec -T seed cat /tmp/seed.json
+#   docker compose -f docker/compose.web-ci.yml down
+#
+# - postgres: Postgres 16. Its data is in tmpfs, so each new container is an empty
+#   database.
+# - migrate: `maverick migrate`, once, before the engine starts.
+# - engine: `maverick serve`, the API and the worker. Public listener 8080, internal
+#   seam 8081.
+# - seed: four catalog columns and the `web-ci` tenant with a read key, all through the
+#   seam (docker/web-ci/seed.sh). Then it stays up. It is healthy once the seed file
+#   exists and the engine answers /up.
+#
+# No real provider and no real secret. The engine has no provider key, and every
+# provider and price URL is a closed port. The internal token and the capture master
+# key below are public test values. Never use them outside a throwaway environment.
+# Published ports bind 127.0.0.1 only: Docker-published ports bypass the host firewall.
+
+name: maverick-web-ci
+
+x-internal-token: &internal-token web-ci:web-ci-internal-token-not-a-secret
+
+x-engine: &engine
+  image: ${MAVERICK_WEB_CI_IMAGE:-maverick:web-ci}
+  build:
+    context: ..
+    dockerfile: docker/Dockerfile
+    target: engine
+  environment:
+    TZ: UTC
+    MAVERICK_ROLE: origin
+    MAVERICK_DATABASE_URL: postgres://maverick:maverick@postgres:5432/maverick
+    MAVERICK_INTERNAL_TOKENS: *internal-token
+    MAVERICK_CAPTURE_MASTER_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    MAVERICK_ANTHROPIC_BASE_URL: http://127.0.0.1:1
+    MAVERICK_OPENAI_BASE_URL: http://127.0.0.1:1
+    MAVERICK_GOOGLE_BASE_URL: http://127.0.0.1:1
+    MAVERICK_XAI_BASE_URL: http://127.0.0.1:1
+    MAVERICK_MODELS_DEV_PRICE_URL: http://127.0.0.1:1
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: maverick
+      POSTGRES_PASSWORD: maverick
+      POSTGRES_DB: maverick
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "maverick", "-d", "maverick", "-h", "127.0.0.1"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  migrate:
+    <<: *engine
+    command: ["migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  engine:
+    <<: *engine
+    command: ["serve"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${MAVERICK_WEB_CI_PUBLIC_PORT:-8080}:8080"
+      - "127.0.0.1:${MAVERICK_WEB_CI_INTERNAL_PORT:-8081}:8081"
+
+  seed:
+    image: curlimages/curl:8.11.1
+    init: true
+    entrypoint: ["/bin/sh", "/seed/seed.sh"]
+    volumes:
+      - ./web-ci/seed.sh:/seed/seed.sh:ro
+    environment:
+      MAVERICK_PUBLIC_URL: http://engine:8080
+      MAVERICK_INTERNAL_URL: http://engine:8081
+      MAVERICK_INTERNAL_TOKEN: *internal-token
+    depends_on:
+      engine:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "/bin/sh", "-c", "test -s /tmp/seed.json && curl -fsS -o /dev/null http://engine:8080/up"]
+      interval: 5s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+      start_interval: 1s
