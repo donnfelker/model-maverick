@@ -207,6 +207,85 @@ async fn api_keys_are_created_listed_revoked_and_found_by_hash() {
     db.close().await;
 }
 
+/// Spec v1.1 §4.1 and §13 (D53): a key is `full` unless issued `read`, every read path
+/// returns the scope, and the column takes no other value.
+#[tokio::test]
+async fn api_key_scopes_default_to_full_and_round_trip() {
+    let Some(db) = maverick_testdb::database(&SCHEMA).await else {
+        return;
+    };
+    let pool = db.pool().await;
+    tenant(&pool, "ten_1").await;
+
+    let full = tenancy::create_api_key(&pool, "key_full", "ten_1", b"hash-f", "ffff", "app")
+        .await
+        .expect("create");
+    assert_eq!(full.scope, "full");
+    let read = tenancy::create_scoped_api_key(
+        &pool,
+        "key_read",
+        "ten_1",
+        b"hash-r",
+        "rrrr",
+        "dashboard",
+        "read",
+    )
+    .await
+    .expect("create read");
+    assert_eq!(read.scope, "read");
+
+    assert_eq!(
+        tenancy::get_api_key(&pool, "key_read")
+            .await
+            .expect("get")
+            .scope,
+        "read"
+    );
+    assert_eq!(
+        tenancy::get_api_key_by_hash(&pool, b"hash-r")
+            .await
+            .expect("by hash")
+            .scope,
+        "read"
+    );
+    let scopes: Vec<(String, String)> = tenancy::list_api_keys_by_tenant(&pool, "ten_1")
+        .await
+        .expect("list")
+        .into_iter()
+        .map(|k| (k.id, k.scope))
+        .collect();
+    assert_eq!(
+        scopes,
+        [
+            ("key_full".to_owned(), "full".to_owned()),
+            ("key_read".to_owned(), "read".to_owned())
+        ]
+    );
+    // Revoking keeps the scope.
+    assert_eq!(
+        tenancy::revoke_api_key(&pool, "key_read")
+            .await
+            .expect("revoke")
+            .scope,
+        "read"
+    );
+
+    for scope in ["", "Read", "write", "admin"] {
+        assert_eq!(
+            code(
+                tenancy::create_scoped_api_key(
+                    &pool, "key_bad", "ten_1", b"hash-x", "xxxx", "", scope
+                )
+                .await
+            ),
+            "23514",
+            "scope {scope:?} violates the check constraint"
+        );
+    }
+    pool.close().await;
+    db.close().await;
+}
+
 #[tokio::test]
 async fn pools_are_listed_by_tenant_by_name_and_by_column() {
     let Some(db) = maverick_testdb::database(&SCHEMA).await else {

@@ -165,6 +165,7 @@ impl Env {
             Arc::new(StaticAuthBackend::authenticated(Identity {
                 tenant_id: tenant.to_owned(),
                 api_key_id: key.to_owned(),
+                scope: maverick_api::KeyScope::Full,
             })),
             keys::parse_internal_tokens("ops:alpha").unwrap(),
             RateLimiter::new(10_000),
@@ -201,6 +202,7 @@ impl Env {
             Arc::new(StaticAuthBackend::authenticated(Identity {
                 tenant_id: OWNER.to_owned(),
                 api_key_id: KEY.to_owned(),
+                scope: maverick_api::KeyScope::Full,
             })),
             keys::parse_internal_tokens(OPS).unwrap(),
             RateLimiter::new(10_000),

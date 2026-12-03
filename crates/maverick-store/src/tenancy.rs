@@ -32,6 +32,8 @@ pub struct ApiKey {
     pub status: String,
     pub created_at: DateTime<Utc>,
     pub revoked_at: Option<DateTime<Utc>>,
+    /// `full` or `read` (spec v1.1 §4.1, D53).
+    pub scope: String,
 }
 
 /// A `pools` row.
@@ -177,7 +179,7 @@ pub async fn set_tenant_classification_quota<'e>(
 
 // ---- api_keys.sql ----
 
-/// `CreateAPIKey`: status defaults to `active`.
+/// `CreateAPIKey`: status defaults to `active` and scope to `full`.
 pub async fn create_api_key<'e>(
     db: impl PgExecutor<'e>,
     id: &str,
@@ -186,16 +188,31 @@ pub async fn create_api_key<'e>(
     last4: &str,
     name: &str,
 ) -> sqlx::Result<ApiKey> {
+    create_scoped_api_key(db, id, tenant_id, key_hash, last4, name, "full").await
+}
+
+/// `CreateAPIKey` with a scope, `full` or `read` (spec v1.1 §4.1, D53). The column's
+/// check constraint rejects any other value.
+pub async fn create_scoped_api_key<'e>(
+    db: impl PgExecutor<'e>,
+    id: &str,
+    tenant_id: &str,
+    key_hash: &[u8],
+    last4: &str,
+    name: &str,
+    scope: &str,
+) -> sqlx::Result<ApiKey> {
     sqlx::query_as!(
         ApiKey,
-        "insert into api_keys (id, tenant_id, key_hash, last4, name)
-         values ($1, $2, $3, $4, $5)
-         returning id, tenant_id, key_hash, last4, name, status, created_at, revoked_at",
+        "insert into api_keys (id, tenant_id, key_hash, last4, name, scope)
+         values ($1, $2, $3, $4, $5, $6)
+         returning id, tenant_id, key_hash, last4, name, status, created_at, revoked_at, scope",
         id,
         tenant_id,
         key_hash,
         last4,
-        name
+        name,
+        scope
     )
     .fetch_one(db)
     .await
@@ -205,7 +222,7 @@ pub async fn create_api_key<'e>(
 pub async fn get_api_key<'e>(db: impl PgExecutor<'e>, id: &str) -> sqlx::Result<ApiKey> {
     sqlx::query_as!(
         ApiKey,
-        "select id, tenant_id, key_hash, last4, name, status, created_at, revoked_at
+        "select id, tenant_id, key_hash, last4, name, status, created_at, revoked_at, scope
          from api_keys
          where id = $1",
         id
@@ -360,12 +377,14 @@ pub async fn get_tenant_context<'e>(
     })
 }
 
-/// What public authentication needs about a key: its id and status, and its tenant's id
-/// and status (`None` when the tenant row is gone).
+/// What public authentication needs about a key: its id, status, and scope, and its
+/// tenant's id and status (`None` when the tenant row is gone).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyAuth {
     pub key_id: String,
     pub key_status: String,
+    /// `full` or `read` (spec v1.1 §4.1, D53).
+    pub key_scope: String,
     pub tenant_id: String,
     pub tenant_status: Option<String>,
 }
@@ -378,8 +397,8 @@ pub async fn get_key_auth_by_hash<'e>(
 ) -> sqlx::Result<Option<KeyAuth>> {
     sqlx::query_as!(
         KeyAuth,
-        r#"select k.id as "key_id!", k.status as "key_status!", k.tenant_id as "tenant_id!",
-                  t.status as "tenant_status?"
+        r#"select k.id as "key_id!", k.status as "key_status!", k.scope as "key_scope!",
+                  k.tenant_id as "tenant_id!", t.status as "tenant_status?"
            from api_keys k
            left join tenants t on t.id = k.tenant_id
            where k.key_hash = $1"#,
@@ -396,7 +415,7 @@ pub async fn get_api_key_by_hash<'e>(
 ) -> sqlx::Result<ApiKey> {
     sqlx::query_as!(
         ApiKey,
-        "select id, tenant_id, key_hash, last4, name, status, created_at, revoked_at
+        "select id, tenant_id, key_hash, last4, name, status, created_at, revoked_at, scope
          from api_keys
          where key_hash = $1",
         key_hash
@@ -412,7 +431,7 @@ pub async fn list_api_keys_by_tenant<'e>(
 ) -> sqlx::Result<Vec<ApiKey>> {
     sqlx::query_as!(
         ApiKey,
-        "select id, tenant_id, key_hash, last4, name, status, created_at, revoked_at
+        "select id, tenant_id, key_hash, last4, name, status, created_at, revoked_at, scope
          from api_keys
          where tenant_id = $1
          order by id",
@@ -430,7 +449,7 @@ pub async fn revoke_api_key<'e>(db: impl PgExecutor<'e>, id: &str) -> sqlx::Resu
          set status = 'revoked',
              revoked_at = now()
          where id = $1
-         returning id, tenant_id, key_hash, last4, name, status, created_at, revoked_at",
+         returning id, tenant_id, key_hash, last4, name, status, created_at, revoked_at, scope",
         id
     )
     .fetch_one(db)

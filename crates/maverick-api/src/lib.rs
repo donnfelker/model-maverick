@@ -141,6 +141,8 @@ use axum::{
 use futures_util::{FutureExt, future::BoxFuture};
 use http_body_util::{LengthLimitError, Limited};
 use maverick_config::Config;
+/// The scope of an API key (v1.1 spec §4.1, D53).
+pub use maverick_domain::keys::KeyScope;
 use maverick_domain::{keys, keys::InternalToken};
 use maverick_store::{self, tenancy};
 use serde::{Serialize, de::DeserializeOwned};
@@ -218,6 +220,8 @@ pub enum ErrorCode {
     RateLimited,
     /// A replica's tenant administration (spec §14.4, D49).
     SingleTenantInstall,
+    /// A read-scoped key on a surface that needs a full key (v1.1 spec §4.1, D53).
+    InsufficientScope,
     InternalError,
 }
 
@@ -240,6 +244,7 @@ impl ErrorCode {
             Self::GraderUnsupported => "grader_unsupported",
             Self::RateLimited => "rate_limited",
             Self::SingleTenantInstall => "single_tenant_install",
+            Self::InsufficientScope => "insufficient_scope",
             Self::InternalError => "internal_error",
         }
     }
@@ -348,6 +353,8 @@ fn response_with_json(status: StatusCode, body: Vec<u8>) -> Response<Body> {
 pub struct Identity {
     pub tenant_id: String,
     pub api_key_id: String,
+    /// What the key may do (v1.1 spec §4.1, D53).
+    pub scope: KeyScope,
 }
 
 /// Identity attached to an authenticated internal request.
@@ -443,12 +450,22 @@ impl PublicAuthBackend for PgAuthBackend {
             if auth.key_status != "active" {
                 return Ok(PublicAuthDecision::Missing);
             }
+            // The column's check allows only `full` and `read`. A scope this release does
+            // not know (a newer schema under an older engine) grants nothing (D53).
+            let Some(scope) = KeyScope::parse(&auth.key_scope) else {
+                tracing::warn!(
+                    api_key_id = auth.key_id.as_str(),
+                    "api key has a scope this release does not know; refusing it"
+                );
+                return Ok(PublicAuthDecision::Missing);
+            };
             match auth.tenant_status.as_deref() {
                 None => Ok(PublicAuthDecision::Missing),
                 Some("suspended") => Ok(PublicAuthDecision::Suspended),
                 Some(_) => Ok(PublicAuthDecision::Authenticated(Identity {
                     tenant_id: auth.tenant_id,
                     api_key_id: auth.key_id,
+                    scope,
                 })),
             }
         })
@@ -497,6 +514,7 @@ fn default_auth_state() -> AuthState {
         Arc::new(StaticAuthBackend::authenticated(Identity {
             tenant_id: "ten_test".to_owned(),
             api_key_id: "key_test".to_owned(),
+            scope: KeyScope::Full,
         })),
         keys::parse_internal_tokens("ops:alpha").expect("valid internal test token"),
         RateLimiter::new(300),
@@ -617,6 +635,21 @@ pub fn tenant_suspended() -> Response<Body> {
         ErrorCode::TenantSuspended,
         "tenant is suspended",
     )
+    .into_response()
+}
+
+/// The message of `403 insufficient_scope`, also the text of the MCP tool error.
+pub const INSUFFICIENT_SCOPE_MESSAGE: &str =
+    "this API key has read scope; the request needs a full-scope key";
+
+/// `403 insufficient_scope` (v1.1 spec §4.1, D53).
+pub fn insufficient_scope() -> Response<Body> {
+    ApiError::new(
+        StatusCode::FORBIDDEN,
+        ErrorCode::InsufficientScope,
+        INSUFFICIENT_SCOPE_MESSAGE,
+    )
+    .detail("required_scope", KeyScope::Full.as_str())
     .into_response()
 }
 
@@ -853,6 +886,22 @@ pub async fn public_auth(
     }
 }
 
+/// Key-scope check on `/v1` (v1.1 spec §4.1, D53), after `public_auth` and before the rate
+/// limit: a read key may only `GET`. Anything else, routed or not, is
+/// `403 insufficient_scope`, so a refused request spends no rate-limit token. `/mcp` does
+/// not use this layer: it checks each tool call instead.
+pub async fn require_scope(request: Request, next: Next) -> Response<Body> {
+    let allowed = request
+        .extensions()
+        .get::<Identity>()
+        .is_none_or(|identity| identity.scope.allows_method(request.method().as_str()));
+    if allowed {
+        next.run(request).await
+    } else {
+        insufficient_scope()
+    }
+}
+
 pub async fn internal_auth(
     State(state): State<AuthState>,
     mut request: Request,
@@ -992,6 +1041,7 @@ fn public_v1_router(state: AuthState, api: ApiState) -> Router {
         .fallback(route_stub)
         .layer(middleware::from_fn(body_limit))
         .layer(middleware::from_fn_with_state(state.clone(), rate_limit))
+        .layer(middleware::from_fn(require_scope))
         .layer(middleware::from_fn_with_state(state, public_auth))
 }
 
@@ -1322,6 +1372,7 @@ mod tests {
             PublicAuthDecision::Authenticated(Identity {
                 tenant_id: "ten_1".to_owned(),
                 api_key_id: "key_1".to_owned(),
+                scope: KeyScope::Full,
             }),
         ));
         let state = state_with_backend(backend.clone(), RateLimiter::new(300));
@@ -1388,6 +1439,7 @@ mod tests {
             PublicAuthDecision::Authenticated(Identity {
                 tenant_id: "ten_1".to_owned(),
                 api_key_id: "key_1".to_owned(),
+                scope: KeyScope::Full,
             }),
         ));
         let state = state_with_backend(backend.clone(), RateLimiter::new(300));
@@ -1494,6 +1546,7 @@ mod tests {
             Arc::new(StaticAuthBackend::authenticated(Identity {
                 tenant_id: "ten_1".to_owned(),
                 api_key_id: "key_1".to_owned(),
+                scope: KeyScope::Full,
             })),
             tokens(),
             RateLimiter::with_clock(1, clock),

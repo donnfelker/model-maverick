@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select k.id as \"key_id!\", k.status as \"key_status!\", k.tenant_id as \"tenant_id!\",\n                  t.status as \"tenant_status?\"\n           from api_keys k\n           left join tenants t on t.id = k.tenant_id\n           where k.key_hash = $1",
+  "query": "select k.id as \"key_id!\", k.status as \"key_status!\", k.scope as \"key_scope!\",\n                  k.tenant_id as \"tenant_id!\", t.status as \"tenant_status?\"\n           from api_keys k\n           left join tenants t on t.id = k.tenant_id\n           where k.key_hash = $1",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "key_scope!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "scope"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "tenant_id!",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "tenant_status?",
         "type_info": "Text",
         "origin": {
@@ -57,8 +68,9 @@
       false,
       false,
       false,
+      false,
       true
     ]
   },
-  "hash": "87d8dfba2adfb83e0aa195c6b3712cff7a479ce39ddcabac1627380cdb1a0090"
+  "hash": "0b105614c11afb1aafc72fe51a78affe369d7baa172bf44d9615a8cfe9e71a71"
 }

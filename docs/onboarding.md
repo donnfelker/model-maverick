@@ -210,8 +210,10 @@ curl -s -X POST http://localhost:8081/internal/v1/tenants/<TENANT_ID>/api-keys \
 ```
 
 ```json
-{ "id": "key_01K...", "key": "mk_live_KdVkJFBtDUy0xT5kVgMQWsPV4r2QUZxlLuHeo05Xuf6" }
+{ "id": "key_01K...", "key": "mk_live_KdVkJFBtDUy0xT5kVgMQWsPV4r2QUZxlLuHeo05Xuf6", "scope": "full" }
 ```
+
+Add `"scope":"read"` to the body for a key that may only read (`GET /v1/*`).
 
 The raw key is returned **once, here, only**. Save it:
 

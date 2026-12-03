@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "update api_keys\n         set status = 'revoked',\n             revoked_at = now()\n         where id = $1\n         returning id, tenant_id, key_hash, last4, name, status, created_at, revoked_at",
+  "query": "select id, tenant_id, key_hash, last4, name, status, created_at, revoked_at, scope\n         from api_keys\n         where tenant_id = $1\n         order by id",
   "describe": {
     "columns": [
       {
@@ -90,6 +90,17 @@
             "name": "revoked_at"
           }
         }
+      },
+      {
+        "ordinal": 8,
+        "name": "scope",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "scope"
+          }
+        }
       }
     ],
     "parameters": {
@@ -105,8 +116,9 @@
       false,
       false,
       false,
-      true
+      true,
+      false
     ]
   },
-  "hash": "efc3647d788c5cf6c37d27456e5d4837b10939bc6257c348abb566fd2522b11f"
+  "hash": "e683abe51785d2545c1c5199323549c2da476a6a9f2f79c60f45512718522bc5"
 }

@@ -61,10 +61,14 @@ lines, with actor `cli:<os user>`. No command takes a tenant id. The result is J
 stdout, and logs go to stderr.
 
 ```sh
-maverick key create --name billing-app   # {"id":"key_...","key":"mk_live_..."}, shown once
-maverick key list                        # [{"id":...,"name":...,"last4":...,"status":...}]
+maverick key create --name billing-app   # {"id":"key_...","key":"mk_live_...","scope":"full"}, shown once
+maverick key create --name dashboard --scope read   # a key that may only GET /v1/* (D53)
+maverick key list                        # [{"id":...,"name":...,"last4":...,"status":...,"scope":...}]
 maverick key revoke --id key_...         # the revoked key; a second revoke changes nothing
 ```
+
+`--scope` is `full` (the default) or `read`. Another value is a usage error (exit 2). A
+read key answers `403 insufficient_scope` on every write (`docs/api.md`, "Key scopes").
 
 An origin refuses these commands with `key commands need MAVERICK_ROLE=replica`.
 

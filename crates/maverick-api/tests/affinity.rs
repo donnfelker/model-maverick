@@ -37,6 +37,7 @@ fn router_with(pool: &PgPool, config: RecommendConfig) -> Router {
         Arc::new(StaticAuthBackend::authenticated(Identity {
             tenant_id: TENANT.to_owned(),
             api_key_id: KEY.to_owned(),
+            scope: maverick_api::KeyScope::Full,
         })),
         keys::parse_internal_tokens("ops:alpha").unwrap(),
         RateLimiter::new(10_000),

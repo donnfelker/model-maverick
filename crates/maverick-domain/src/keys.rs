@@ -197,11 +197,127 @@ fn sha256(data: &[u8]) -> [u8; 32] {
     arr
 }
 
+/// The MCP tools a read-scoped key may call. Both only read (v1.1 spec §4.1, D53).
+/// `recommend_model` writes a recommendation row, so it is not here.
+pub const READ_SCOPE_TOOLS: [&str; 2] = ["get_policy", "list_models"];
+
+/// What an API key may do (v1.1 spec §4.1, D53). The store column `api_keys.scope` holds
+/// [`KeyScope::as_str`]. Every key issued before the column existed is `full`.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum KeyScope {
+    /// Every public route and every MCP tool, as in v1.
+    Full,
+    /// `GET /v1/*` and the MCP tools in [`READ_SCOPE_TOOLS`]. Anything else is
+    /// `403 insufficient_scope`.
+    Read,
+}
+
+impl KeyScope {
+    /// The stored and wire form: `full` or `read`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Read => "read",
+        }
+    }
+
+    /// The scope named `value` exactly (case sensitive, no trimming), or `None`.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "full" => Some(Self::Full),
+            "read" => Some(Self::Read),
+            _ => None,
+        }
+    }
+
+    /// Whether a public `/v1` request with HTTP `method` may run under this scope. A read
+    /// key may only `GET`; the method is compared exactly, as the router sees it.
+    #[must_use]
+    pub fn allows_method(self, method: &str) -> bool {
+        match self {
+            Self::Full => true,
+            Self::Read => method == "GET",
+        }
+    }
+
+    /// Whether this scope may call the MCP tool `tool`.
+    #[must_use]
+    pub fn allows_tool(self, tool: &str) -> bool {
+        match self {
+            Self::Full => true,
+            Self::Read => READ_SCOPE_TOOLS.contains(&tool),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::Value;
     use std::fmt::Write as _;
+
+    #[test]
+    fn a_scope_round_trips_through_its_stored_name() {
+        assert_eq!(KeyScope::Full.as_str(), "full");
+        assert_eq!(KeyScope::Read.as_str(), "read");
+        for scope in [KeyScope::Full, KeyScope::Read] {
+            assert_eq!(KeyScope::parse(scope.as_str()), Some(scope));
+        }
+    }
+
+    #[test]
+    fn only_the_two_exact_scope_names_parse() {
+        for value in [
+            "", "Full", "READ", " read", "read ", "write", "admin", "fullread",
+        ] {
+            assert_eq!(KeyScope::parse(value), None, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn a_full_key_may_use_every_method_and_tool() {
+        for method in [
+            "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "",
+        ] {
+            assert!(KeyScope::Full.allows_method(method), "{method}");
+        }
+        for tool in [
+            "get_policy",
+            "list_models",
+            "recommend_model",
+            "get_drift",
+            "",
+        ] {
+            assert!(KeyScope::Full.allows_tool(tool), "{tool}");
+        }
+    }
+
+    #[test]
+    fn a_read_key_may_only_get() {
+        assert!(KeyScope::Read.allows_method("GET"));
+        for method in [
+            "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "get", "",
+        ] {
+            assert!(!KeyScope::Read.allows_method(method), "{method}");
+        }
+    }
+
+    #[test]
+    fn a_read_key_may_call_only_the_read_tools() {
+        assert!(KeyScope::Read.allows_tool("get_policy"));
+        assert!(KeyScope::Read.allows_tool("list_models"));
+        for tool in [
+            "recommend_model",
+            "Get_Policy",
+            "list_models ",
+            "unknown_tool",
+            "",
+        ] {
+            assert!(!KeyScope::Read.allows_tool(tool), "{tool}");
+        }
+    }
 
     // The parity fixture. Path is relative to this source file: up to the repo root,
     // then into parity/. Loaded at compile time so the test needs no fixture crate.

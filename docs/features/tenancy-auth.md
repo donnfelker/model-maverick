@@ -27,6 +27,15 @@ problem (v1.1), across [one seam](internal-provisioning.md).
   characters kept for identification. Verification is by hash lookup;
   revocation is immediate. Every request's tenant and key identities ride
   into logs and [decision traces](history-audit.md).
+- **Key scopes.** A key has a scope: `full` or `read` (v1.1 spec §4.1, D53).
+  Every key is `full` unless the seam issues it with `"scope": "read"`, or
+  `maverick key create --scope read` makes it on a self-hosted replica. A
+  read key may `GET` every `/v1` route and call the `get_policy` and
+  `list_models` MCP tools. Every other `/v1` method, and the
+  `recommend_model` tool, answers `403 insufficient_scope`. The check runs
+  after authentication and before the rate limit. The v1.1 dashboard holds
+  a read key, so a leaked dashboard key cannot write. A stored scope that
+  the release does not know is refused like a missing key (`401`).
 - **Rate limiting.** Fixed-window per key with standard limit/remaining/
   reset headers and a retry-after on rejection — protecting the hot path
   from a single runaway integration.
@@ -49,4 +58,4 @@ problem (v1.1), across [one seam](internal-provisioning.md).
 - Tenant/key lifecycle is driven through the [Internal provisioning API](internal-provisioning.md); walkthrough in [Onboarding](../onboarding.md).
 - Auth and rate-limit wire contract: [API reference](../api.md).
 - The v1.1 Rails division of labor: [`plans/model-maverick-v1-plan.md`](../../plans/model-maverick-v1-plan.md).
-- Normative contract: [spec §9.1, §13](../../specs/model-maverick-v1-spec.md).
+- Normative contract: [spec §9.1, §13](../../specs/model-maverick-v1-spec.md); key scopes: [v1.1 spec §4.1](../../specs/model-maverick-v1.1-spec.md).

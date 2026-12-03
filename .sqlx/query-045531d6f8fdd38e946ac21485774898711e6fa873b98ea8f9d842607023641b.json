@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id, tenant_id, key_hash, last4, name, status, created_at, revoked_at\n         from api_keys\n         where id = $1",
+  "query": "select id, tenant_id, key_hash, last4, name, status, created_at, revoked_at, scope\n         from api_keys\n         where id = $1",
   "describe": {
     "columns": [
       {
@@ -90,6 +90,17 @@
             "name": "revoked_at"
           }
         }
+      },
+      {
+        "ordinal": 8,
+        "name": "scope",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "scope"
+          }
+        }
       }
     ],
     "parameters": {
@@ -105,8 +116,9 @@
       false,
       false,
       false,
-      true
+      true,
+      false
     ]
   },
-  "hash": "3abef91f6fc1549a6a4a77d9c9a9c21a16d14b7c15608ea277e7b990ed6d4b13"
+  "hash": "045531d6f8fdd38e946ac21485774898711e6fa873b98ea8f9d842607023641b"
 }

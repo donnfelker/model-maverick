@@ -617,6 +617,142 @@ async fn api_key_raw_is_returned_exactly_once() {
     );
 }
 
+/// DIVERGENCE: D53 (v1.1 spec §4.1). The seam issues a read key on request, echoes the
+/// scope, lists it in the tenant summary, and audits it. Through the real key lookup the
+/// read key may `GET /v1/*` and gets `403 insufficient_scope` on every write; a full key
+/// (the default, also for `null` and `""`) is unchanged. Any other scope is `422`.
+#[tokio::test]
+async fn read_scoped_keys_are_issued_listed_and_held_to_get() {
+    let db = db!();
+    let pool = db.pool().await;
+    let seam = seam(&pool);
+    seam.column("col_a", "active").await;
+    let id = seam.create_tenant("Scope Tenant").await;
+    let path = format!("/internal/v1/tenants/{id}/api-keys");
+
+    let captured = Captured::default();
+    let _guard =
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(captured.clone()));
+    let (status, text) = seam
+        .ops("POST", &path, r#"{"name":"dashboard","scope":"read"}"#)
+        .await;
+    assert_eq!(status, 201, "{text}");
+    assert_key_order(&text, &["id", "key", "scope"]);
+    let issued: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(issued["scope"], "read");
+    let read_id = issued["id"].as_str().unwrap().to_owned();
+    let read = issued["key"].as_str().unwrap().to_owned();
+    let audit = captured.audits("api_key.issue");
+    assert_eq!(field(&audit[0], "api_key_id"), Some(read_id.as_str()));
+    assert_eq!(field(&audit[0], "scope"), Some("read"));
+
+    // An absent, null, or empty scope is full; the `Scope` key matches as Go's would.
+    let mut full = Vec::new();
+    for body in [
+        r#"{"name":"app"}"#,
+        r#"{"name":"app","scope":null}"#,
+        r#"{"name":"app","scope":""}"#,
+        r#"{"name":"app","Scope":"full"}"#,
+    ] {
+        let (status, issued) = seam.ops_json("POST", &path, body).await;
+        assert_eq!(
+            (status, issued["scope"].as_str()),
+            (201, Some("full")),
+            "{body}"
+        );
+        full.push(issued["key"].as_str().unwrap().to_owned());
+    }
+    for (body, message) in [
+        (
+            r#"{"name":"app","scope":"admin"}"#,
+            r#"scope \"admin\" is not one of [full read]"#,
+        ),
+        (
+            r#"{"name":"app","scope":"READ"}"#,
+            r#"scope \"READ\" is not one of [full read]"#,
+        ),
+    ] {
+        let (status, text) = seam.ops("POST", &path, body).await;
+        assert_eq!(
+            (status, text),
+            (
+                422,
+                format!(
+                    "{{\"error\":{{\"code\":\"invalid_request\",\"message\":\"{message}\",\"details\":{{\"field\":\"scope\"}}}}}}\n"
+                )
+            ),
+            "{body}"
+        );
+    }
+    let (status, text) = seam.ops("POST", &path, r#"{"name":"app","scope":7}"#).await;
+    assert_eq!(status, 422, "{text}");
+    assert!(text.contains("malformed request body"), "{text}");
+
+    // The summary lists each key's scope, last.
+    let (_, summary) = seam
+        .ops("GET", &format!("/internal/v1/tenants/{id}"), "")
+        .await;
+    assert!(!summary.contains(&read[8..]));
+    let summary: Value = serde_json::from_str(&summary).unwrap();
+    let scopes: Vec<(&str, &str)> = summary["api_keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|key| {
+            (
+                key["name"].as_str().unwrap(),
+                key["scope"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert!(scopes.contains(&("dashboard", "read")), "{scopes:?}");
+    assert_eq!(
+        scopes.iter().filter(|(_, scope)| *scope == "full").count(),
+        4
+    );
+
+    // The read key reads and is refused every write, through the real key lookup.
+    for get in [
+        "/v1/config/pools",
+        "/v1/policies",
+        "/v1/models",
+        "/v1/history/recommendations",
+    ] {
+        assert_eq!(seam.public("GET", get, &read, "").await.0, 200, "{get}");
+    }
+    let recommend = r#"{"workload":{"capability":"factual_qa"}}"#;
+    for (method, write, body) in [
+        ("POST", "/v1/recommend", recommend),
+        ("PUT", "/v1/config/constraints", r#"{"constraints":{}}"#),
+        ("POST", "/v1/telemetry", "{}"),
+        ("POST", "/v1/debug/capture-windows", "{}"),
+    ] {
+        let (status, text) = seam.public(method, write, &read, body).await;
+        assert_eq!(status, 403, "{method} {write}: {text}");
+        assert!(text.contains("\"insufficient_scope\""), "{text}");
+    }
+    let written: i64 = sqlx::query_scalar("select count(*) from recommendations")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(written, 0, "a refused recommend writes nothing");
+    // A full key passes the scope check (what the handler then answers is not this test's).
+    let (status, text) = seam
+        .public("POST", "/v1/recommend", &full[0], recommend)
+        .await;
+    assert!(
+        status != 403 && !text.contains("insufficient_scope"),
+        "{status} {text}"
+    );
+
+    // Revoking a read key keeps its scope and ends its access, like any key.
+    let (status, revoked) = seam
+        .ops_json("DELETE", &format!("/internal/v1/api-keys/{read_id}"), "")
+        .await;
+    assert_eq!((status, revoked["scope"].as_str()), (200, Some("read")));
+    assert_eq!(seam.public("GET", "/v1/models", &read, "").await.0, 401);
+}
+
 /// parity: api.TestInternalConfigG4ParityByteExact
 #[tokio::test]
 async fn config_g4_parity_is_byte_exact() {

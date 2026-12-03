@@ -30,6 +30,7 @@ fn router(pool: Option<&PgPool>, tenant: &str, backend: Option<StaticAuthBackend
         StaticAuthBackend::authenticated(Identity {
             tenant_id: tenant.to_owned(),
             api_key_id: format!("key_{tenant}"),
+            scope: maverick_api::KeyScope::Full,
         })
     });
     let auth = AuthState::new(

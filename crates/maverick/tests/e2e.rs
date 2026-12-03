@@ -108,6 +108,7 @@ async fn serve(pool: &PgPool) -> String {
         Arc::new(StaticAuthBackend::authenticated(Identity {
             tenant_id: TENANT.to_owned(),
             api_key_id: KEY.to_owned(),
+            scope: maverick_api::KeyScope::Full,
         })),
         keys::parse_internal_tokens("ops:alpha").expect("tokens"),
         RateLimiter::new(10_000),

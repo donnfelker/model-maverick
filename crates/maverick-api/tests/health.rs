@@ -43,6 +43,7 @@ fn auth() -> AuthState {
         Arc::new(StaticAuthBackend::authenticated(Identity {
             tenant_id: "ten_test".to_owned(),
             api_key_id: "key_test".to_owned(),
+            scope: maverick_api::KeyScope::Full,
         })),
         keys::parse_internal_tokens("ops:alpha,rails:beta").expect("tokens"),
         RateLimiter::new(300),

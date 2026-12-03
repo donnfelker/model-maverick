@@ -175,6 +175,47 @@
     },
     {
       "divergences": [
+        "D53"
+      ],
+      "reason": "An API key object gains scope (full or read, v1.1 spec 4.1) as its last member, in the issue response, the revoke response, and the tenant summary's api_keys. Every recorded key is full. Additive.",
+      "match": [
+        {
+          "method": "POST",
+          "path": "/internal/v1/tenants/{id}/api-keys",
+          "status": 201
+        },
+        {
+          "method": "DELETE",
+          "path": "/internal/v1/api-keys/{id}",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/internal/v1/tenants",
+          "status": 201
+        },
+        {
+          "method": "GET",
+          "path": "/internal/v1/tenants/{id}",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/internal/v1/tenants/{id}/suspend",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/internal/v1/tenants/{id}/activate",
+          "status": 200
+        }
+      ],
+      "strip": [
+        "scope"
+      ]
+    },
+    {
+      "divergences": [
         "D16"
       ],
       "reason": "A 2xx item with no check_pass derives completed_unchecked, not success. Items with check_pass keep Go's outcome.",

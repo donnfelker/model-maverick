@@ -48,6 +48,14 @@ vectors are `crates/sdk-conformance/vectors/features.v1.json`.
   and stored as a SHA-256 hash. A missing, malformed, or revoked key answers
   `401 unauthorized`; a valid key of a suspended tenant answers
   `403 tenant_suspended`.
+- **Key scopes** (v1.1 spec §4.1, D53): a key is `full` (the default, and every
+  key issued before scopes) or `read`. A read key may call every `GET /v1/*`
+  route. Any other method on `/v1`, routed or not, answers
+  `403 insufficient_scope` with details `{"required_scope": "full"}`. On
+  `/mcp` a read key may open a session, list the tools, and call `get_policy`
+  and `list_models`. Its `recommend_model` call is refused (see "MCP server").
+  The scope check runs after authentication and before the rate limit, so a
+  refused request spends no token and carries no `X-RateLimit-*` headers.
 - **Rate limit**: fixed window per key, default 300 requests/minute
   (`MAVERICK_RATELIMIT_RPM`). Every authenticated response carries:
 
@@ -81,6 +89,7 @@ The code list is closed. No response carries a code outside this table:
 |---|---|---|
 | 401 | `unauthorized` | Missing, invalid, or revoked key (or internal token) |
 | 403 | `tenant_suspended` | Valid key, suspended tenant |
+| 403 | `insufficient_scope` | Read-scoped key on a `/v1` method other than `GET`, or on the `recommend_model` MCP tool (§4.1, D53) |
 | 404 | `not_found` | Resource absent **or** owned by another tenant (no existence oracle) |
 | 409 | `zero_retention_conflict` | Capture window requested by a zero-retention tenant |
 | 409 | `no_compliant_columns` | Zero-retention tenant, and no pool column has valid zero-retention evidence (D1, D17) |
@@ -939,6 +948,13 @@ an `isError` result whose text starts with `validating "arguments": ` (D34).
 An unknown tool is JSON-RPC error `-32602`, and an unknown method is
 `-32601`.
 
+A read-scoped key (D53) may call `get_policy` and `list_models`. Its
+`recommend_model` call is an `isError` result that reads
+`insufficient_scope: this API key has read scope; the request needs a
+full-scope key`. The scope check comes before argument validation, and the
+refused call writes no recommendation row. Over stdio the session has the
+scope of the key it started with.
+
 ## SDK integration conventions
 
 Every MM-authored component (the client SDKs, the gateway plugins, and the
@@ -1089,7 +1105,7 @@ has **no** pool: set one with the pools PUT before the tenant calls
 `pools`, `weights`, and `constraints` are exactly what the public config GETs
 return. `GET /internal/v1/tenants/{id}` and the suspend and activate POSTs
 return the same summary. Each API key appears as `{id, name, last4, status,
-created_at, revoked_at}`, never the raw key. Suspension takes effect on the
+created_at, revoked_at, scope}`, never the raw key. Suspension takes effect on the
 next request: the tenant's keys answer `403 tenant_suspended` on the public
 listener. The suspend and activate POSTs read no body.
 
@@ -1098,11 +1114,20 @@ listener. The suspend and activate POSTs read no body.
 `{"name": "dev"}` → `201`:
 
 ```json
-{ "id": "key_01K...", "key": "mk_live_KdVkJFBtDUy0xT5kVgMQWsPV4r2QUZxlLuHeo05Xuf6" }
+{ "id": "key_01K...", "key": "mk_live_KdVkJFBtDUy0xT5kVgMQWsPV4r2QUZxlLuHeo05Xuf6", "scope": "full" }
 ```
 
 The raw key appears only here. The engine stores its hash and last four
 characters, and no endpoint can return it again.
+
+The body takes an optional `scope` (v1.1 spec §4.1, D53): `"full"` or
+`"read"`. An absent, `null`, or empty scope is `full`. Any other value is
+`422 invalid_request` (`scope "admin" is not one of [full read]`, details
+`{"field": "scope"}`). The `api_key.issue` audit line carries the scope. A
+read key suits a dashboard that only reads. It cannot recommend, write
+config, send telemetry, or manage capture windows. It can read
+`GET /v1/debug/captures/{id}/prompt`, as every `GET` can, so treat a read key
+as a secret too.
 
 `DELETE /internal/v1/api-keys/{id}` → `200` with the key record (`status:
 "revoked"`). The row stays, because history refers to it. Revocation is

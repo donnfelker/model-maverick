@@ -340,7 +340,10 @@ async fn key_commands_manage_the_one_tenants_keys() {
         issued["id"].as_str().unwrap().to_owned(),
         issued["key"].as_str().unwrap().to_owned(),
     );
-    assert_eq!(stdout, format!("{{\"id\":\"{id}\",\"key\":\"{raw}\"}}\n"));
+    assert_eq!(
+        stdout,
+        format!("{{\"id\":\"{id}\",\"key\":\"{raw}\",\"scope\":\"full\"}}\n")
+    );
     assert!(
         !stderr.contains(&raw),
         "the key reached a log line:\n{stderr}"
@@ -357,8 +360,32 @@ async fn key_commands_manage_the_one_tenants_keys() {
         .await
         .unwrap();
     assert_eq!(
-        (stored.tenant_id.as_str(), stored.name.as_str()),
-        (first.tenant.id.as_str(), "billing-app")
+        (
+            stored.tenant_id.as_str(),
+            stored.name.as_str(),
+            stored.scope.as_str()
+        ),
+        (first.tenant.id.as_str(), "billing-app", "full")
+    );
+
+    // v1.1 §4.1 (D53): `--scope read` issues a read-only key.
+    let (code, stdout, stderr) = key(
+        &url,
+        "replica",
+        &["create", "--name", "dashboard", "--scope", "read"],
+    )
+    .await;
+    assert_eq!(code, 0, "{stderr}");
+    let read: Value = serde_json::from_str(stdout.trim_end()).unwrap();
+    assert_eq!(read["scope"], "read");
+    let read_id = read["id"].as_str().unwrap().to_owned();
+    let read_raw = read["key"].as_str().unwrap().to_owned();
+    assert_eq!(
+        tenancy::get_api_key_by_hash(&pool, &keys::key_hash(&read_raw))
+            .await
+            .unwrap()
+            .scope,
+        "read"
     );
 
     let (code, stdout, stderr) = key(&url, "replica", &["list"]).await;
@@ -368,7 +395,7 @@ async fn key_commands_manage_the_one_tenants_keys() {
         "{stdout}"
     );
     let listed: Value = serde_json::from_str(&stdout).unwrap();
-    let listed: Vec<(&str, &str, &str)> = listed
+    let listed: Vec<(&str, &str, &str, &str)> = listed
         .as_array()
         .unwrap()
         .iter()
@@ -377,12 +404,14 @@ async fn key_commands_manage_the_one_tenants_keys() {
                 key["id"].as_str().unwrap(),
                 key["name"].as_str().unwrap(),
                 key["status"].as_str().unwrap(),
+                key["scope"].as_str().unwrap(),
             )
         })
         .collect();
     let mut want = vec![
-        (first.key.id.as_str(), "bootstrap", "active"),
-        (id.as_str(), "billing-app", "active"),
+        (first.key.id.as_str(), "bootstrap", "active", "full"),
+        (id.as_str(), "billing-app", "active", "full"),
+        (read_id.as_str(), "dashboard", "active", "read"),
     ];
     want.sort_unstable();
     let mut got = listed.clone();
@@ -419,6 +448,16 @@ async fn key_commands_manage_the_one_tenants_keys() {
     assert_eq!(
         (code, stderr.as_str()),
         (2, "maverick key create: --name is required\n")
+    );
+    let (code, _, stderr) = key(
+        &url,
+        "replica",
+        &["create", "--name", "x", "--scope", "admin"],
+    )
+    .await;
+    assert_eq!(
+        (code, stderr.as_str()),
+        (2, "maverick key create: --scope must be full or read\n")
     );
     let (code, _, stderr) = key(&url, "origin", &["list"]).await;
     assert_eq!(

@@ -173,10 +173,28 @@ async fn key_auth_matches_the_key_and_tenant_rows() {
         tenancy::KeyAuth {
             key_id: "key_live".to_owned(),
             key_status: "active".to_owned(),
+            key_scope: "full".to_owned(),
             tenant_id: "ten_auth".to_owned(),
             tenant_status: Some("active".to_owned()),
         }
     );
+    // A read-scoped key reports its scope (spec v1.1 §4.1, D53).
+    tenancy::create_scoped_api_key(
+        &pool,
+        "key_read",
+        "ten_auth",
+        b"hash-read",
+        "read",
+        "dashboard",
+        "read",
+    )
+    .await
+    .expect("read key");
+    let read = tenancy::get_key_auth_by_hash(&pool, b"hash-read")
+        .await
+        .expect("query")
+        .expect("row");
+    assert_eq!(read.key_scope, "read");
     let revoked = tenancy::get_key_auth_by_hash(&pool, b"hash-revoked")
         .await
         .expect("query")

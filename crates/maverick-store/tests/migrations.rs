@@ -159,6 +159,10 @@ const ADDED: &[&str] = &[
     "constraint serve_heartbeats.serve_heartbeats_pkey PRIMARY KEY (process_id)",
     "index serve_heartbeats_pkey CREATE UNIQUE INDEX serve_heartbeats_pkey ON \
      public.serve_heartbeats USING btree (process_id)",
+    // 0014_api_key_scope.sql (D53)
+    "column api_keys.scope text not null default 'full'::text",
+    "constraint api_keys.api_keys_scope_check CHECK ((scope = ANY (ARRAY['full'::text, \
+     'read'::text])))",
 ];
 
 /// Catalog entries that the additive migrations replace.

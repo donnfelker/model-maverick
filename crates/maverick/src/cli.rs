@@ -50,8 +50,9 @@ pub const KEY_USAGE: &str = "Usage: maverick key <subcommand> [flags]
 Manages the API keys of this install's one tenant (MAVERICK_ROLE=replica).
 
 Subcommands:
-  create  --name <name>
-          issue a key and print {\"id\", \"key\"}; the raw key is shown only once
+  create  --name <name> [--scope full|read]
+          issue a key and print {\"id\", \"key\", \"scope\"}; the raw key is shown only
+          once; a read key may only GET /v1/* (default: full)
   list    print the tenant's keys as a JSON array (never a raw key)
   revoke  --id <key id>
           revoke a key; revoking a revoked key changes nothing
@@ -335,7 +336,9 @@ fn key(
     let rest = &args[1..];
     let (set, required) = match sub.as_str() {
         "create" => (
-            FlagSet::new("key create").string("name", "", "what the key is for"),
+            FlagSet::new("key create")
+                .string("name", "", "what the key is for")
+                .string("scope", "full", "full, or read for a key that may only GET"),
             Some("name"),
         ),
         "list" => (FlagSet::new("key list"), None),
@@ -362,9 +365,16 @@ fn key(
         return EXIT_USAGE;
     }
     let command = match sub.as_str() {
-        "create" => KeyCommand::Create {
-            name: flags.string("name"),
-        },
+        "create" => {
+            let Some(scope) = maverick_domain::keys::KeyScope::parse(flags.string("scope")) else {
+                let _ = writeln!(stderr, "maverick key create: --scope must be full or read");
+                return EXIT_USAGE;
+            };
+            KeyCommand::Create {
+                name: flags.string("name"),
+                scope,
+            }
+        }
         "revoke" => KeyCommand::Revoke {
             id: flags.string("id"),
         },

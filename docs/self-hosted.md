@@ -271,12 +271,15 @@ Log lines never hold the URL or a response body.
 JSON on stdout.
 
 ```sh
-maverick key create --name billing-app   # {"id":"key_...","key":"mk_live_..."}, shown once
+maverick key create --name billing-app   # {"id":"key_...","key":"mk_live_...","scope":"full"}, shown once
+maverick key create --name dashboard --scope read   # may only read
 maverick key list                        # every key, never a raw key
 maverick key revoke --id key_...         # revoking twice changes nothing
 ```
 
 Give each application its own key, so you can revoke one without touching the others.
+A tool that only reads (a dashboard, a report) should get a `--scope read` key. That key
+may call every `GET /v1/*` route, and every write answers `403 insufficient_scope`.
 Rotate a key by creating the new one, moving the application to it, and revoking the old
 one.
 

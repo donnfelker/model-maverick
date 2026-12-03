@@ -28,6 +28,7 @@ fn router(pool: &PgPool, role: Role) -> Router {
     let identity = Identity {
         tenant_id: "tenant".into(),
         api_key_id: "key".into(),
+        scope: maverick_api::KeyScope::Full,
     };
     let auth = AuthState::new(
         Arc::new(StaticAuthBackend::authenticated(identity)),

@@ -281,7 +281,19 @@ async fn call_tool(
     arguments: &JsonValue,
     log: Option<&RequestLog>,
 ) -> Option<String> {
-    if let Err(error) = validate(name, arguments)? {
+    let validated = validate(name, arguments)?;
+    // A read-scoped key calls only the read tools (v1.1 spec §4.1, D53). The scope check
+    // comes before the arguments, as the `/v1` scope layer comes before the body.
+    if let Some(identity) = identity
+        && !identity.scope.allows_tool(name)
+    {
+        return Some(tool_error(&format!(
+            "{}: {}",
+            crate::ErrorCode::InsufficientScope.as_str(),
+            crate::INSUFFICIENT_SCOPE_MESSAGE
+        )));
+    }
+    if let Err(error) = validated {
         return Some(tool_error(&error));
     }
     let Some(identity) = identity else {

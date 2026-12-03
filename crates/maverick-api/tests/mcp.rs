@@ -608,6 +608,7 @@ async fn the_stdio_transport_binds_the_run_identity() {
     let identity = Identity {
         tenant_id: "ten_stdio".to_owned(),
         api_key_id: "key_ten_stdio".to_owned(),
+        scope: maverick_api::KeyScope::Full,
     };
     let input = format!(
         "{INITIALIZE}\n{INITIALIZED}\n\n{}\nnot json\n",
@@ -638,6 +639,134 @@ async fn the_stdio_transport_binds_the_run_identity() {
         .await
         .unwrap();
     assert_eq!(tenant, "ten_stdio");
+}
+
+/// Whether a read-scoped key may call each tool (v1.1 spec §4.1). It must name exactly the
+/// tools in `TOOLS_LIST`, so a new tool cannot ship without a scope decision.
+const READ_KEY_TOOLS: [(&str, bool); 3] = [
+    ("get_policy", true),
+    ("list_models", true),
+    ("recommend_model", false),
+];
+
+/// DIVERGENCE: D53. A read key opens a session, lists the tools, and calls `get_policy`
+/// and `list_models` with the same results as a full key. `recommend_model` is the tool
+/// error `insufficient_scope`, before its arguments are checked, and writes no
+/// recommendation row, over HTTP and over stdio.
+#[tokio::test]
+async fn a_read_key_calls_only_the_read_tools() {
+    let tools: Value = serde_json::from_str(mcp::TOOLS_LIST).unwrap();
+    let mut listed: Vec<&str> = tools["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    listed.sort_unstable();
+    let mut decided: Vec<&str> = READ_KEY_TOOLS.iter().map(|(name, _)| *name).collect();
+    decided.sort_unstable();
+    assert_eq!(
+        decided, listed,
+        "every MCP tool needs a read-scope decision"
+    );
+
+    let db = db!();
+    let pool = db.pool().await;
+    matrix(&pool).await;
+    let full = tenant(&pool, "ten_scope", "default").await;
+    let minted = keys::mint_key();
+    tenancy::create_scoped_api_key(
+        &pool,
+        "key_ten_scope_read",
+        "ten_scope",
+        &minted.key_hash,
+        &minted.last4,
+        "dashboard",
+        "read",
+    )
+    .await
+    .unwrap();
+    let read = minted.raw_key;
+    let router = router(&pool, 1000);
+    let full_session = open(&router, &full).await;
+    let read_session = open(&router, &read).await;
+
+    let list = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#;
+    let reply = send(
+        &router,
+        "POST",
+        "/mcp",
+        Some(&read),
+        Some(&read_session),
+        list,
+    )
+    .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(frame(&reply)["result"], tools);
+
+    let denied = format!(
+        "insufficient_scope: {}",
+        maverick_api::INSUFFICIENT_SCOPE_MESSAGE
+    );
+    let declared = json!({"workload": {"capability": "factual_qa"}});
+    for (name, allowed) in READ_KEY_TOOLS {
+        let arguments = if name == "recommend_model" {
+            declared.clone()
+        } else {
+            json!({})
+        };
+        let result = tool(&router, &read, &read_session, name, &arguments).await;
+        if allowed {
+            let twin = tool(&router, &full, &full_session, name, &arguments).await;
+            assert_eq!(result, twin, "{name}");
+        } else {
+            assert_eq!(result["isError"], true, "{name}");
+            assert_eq!(text(&result), denied, "{name}");
+        }
+    }
+    // The scope wins over bad arguments, as the `/v1` scope layer runs before the body.
+    let result = tool(&router, &read, &read_session, "recommend_model", &json!({})).await;
+    assert_eq!(text(&result), denied);
+    // An unknown tool is still a JSON-RPC error, not a scope error.
+    let reply = send(
+        &router,
+        "POST",
+        "/mcp",
+        Some(&read),
+        Some(&read_session),
+        &call(3, "no_such_tool", &json!({})),
+    )
+    .await;
+    assert_eq!(frame(&reply)["error"]["code"], -32602);
+
+    // The stdio transport binds the run's identity, scope included.
+    let api = ApiState::with_health(pool.clone(), HealthState::detached());
+    let identity = Identity {
+        tenant_id: "ten_scope".to_owned(),
+        api_key_id: "key_ten_scope_read".to_owned(),
+        scope: maverick_api::KeyScope::Read,
+    };
+    let input = format!("{INITIALIZE}\n{}\n", call(2, "recommend_model", &declared));
+    let mut output = Vec::new();
+    mcp::serve_lines(&api, &identity, input.as_bytes(), &mut output)
+        .await
+        .unwrap();
+    let lines: Vec<Value> = String::from_utf8(output)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(text(&lines[1]["result"]), denied);
+
+    let written: i64 = sqlx::query_scalar("select count(*) from recommendations")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(written, 0, "a refused call writes no recommendation row");
+    // The full key still recommends.
+    let result = tool(&router, &full, &full_session, "recommend_model", &declared).await;
+    assert!(result["isError"].is_null(), "{result}");
 }
 
 /// A request without a session id, or with an unknown one, is refused before dispatch.

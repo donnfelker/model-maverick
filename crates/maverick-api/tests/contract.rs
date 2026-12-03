@@ -23,7 +23,7 @@ use axum::body::Body;
 use axum::http::Request;
 use http_body_util::BodyExt;
 use maverick_api::{
-    ApiState, AuthState, Clock, HealthState, Identity, RateLimiter, StaticAuthBackend,
+    ApiState, AuthState, Clock, HealthState, Identity, KeyScope, RateLimiter, StaticAuthBackend,
     internal_router_with, public_router_with,
 };
 use maverick_domain::keys;
@@ -342,6 +342,7 @@ fn authenticated() -> StaticAuthBackend {
     StaticAuthBackend::authenticated(Identity {
         tenant_id: "ten_contract".to_owned(),
         api_key_id: "key_contract".to_owned(),
+        scope: maverick_api::KeyScope::Full,
     })
 }
 
@@ -484,6 +485,151 @@ async fn every_store_backed_endpoint_answers_500_when_the_store_fails() {
             "{endpoint:?}"
         );
     }
+}
+
+/// Whether a read-scoped key passes the scope check on each public route (v1.1 spec §4.1):
+/// on `/v1` only `GET` does. `/mcp` decides per tool (`mcp.rs`
+/// `a_read_key_calls_only_the_read_tools`), so its three methods pass. It must name exactly
+/// the public routes in [`ENDPOINTS`], so a new route cannot ship without a decision.
+const READ_KEY_ROUTES: &[(&str, &str, bool)] = &[
+    ("GET", "/v1/config/pools", true),
+    ("PUT", "/v1/config/pools", false),
+    ("GET", "/v1/config/weights", true),
+    ("PUT", "/v1/config/weights", false),
+    ("GET", "/v1/config/constraints", true),
+    ("PUT", "/v1/config/constraints", false),
+    ("GET", "/v1/policies", true),
+    ("POST", "/v1/recommend", false),
+    ("GET", "/v1/checks/{ref}", true),
+    ("GET", "/v1/models", true),
+    ("POST", "/v1/telemetry", false),
+    ("GET", "/v1/history/models/{column_id}", true),
+    ("GET", "/v1/history/recommendations", true),
+    ("GET", "/v1/history/recommendations/{id}", true),
+    ("GET", "/v1/history/outcomes", true),
+    ("GET", "/v1/history/calibration", true),
+    ("POST", "/v1/debug/capture-windows", false),
+    ("DELETE", "/v1/debug/capture-windows/{id}", false),
+    ("POST", "/v1/debug/replay/{capture_id}", false),
+    ("GET", "/v1/debug/captures", true),
+    ("GET", "/v1/debug/captures/{id}/prompt", true),
+    ("POST", "/mcp", true),
+    ("DELETE", "/mcp", true),
+    ("GET", "/mcp", true),
+];
+
+fn read_key_allowed(endpoint: &Endpoint) -> bool {
+    READ_KEY_ROUTES
+        .iter()
+        .find(|(method, template, _)| *method == endpoint.method && *template == endpoint.template)
+        .map(|(_, _, allowed)| *allowed)
+        .unwrap_or_else(|| panic!("no read-scope decision for {endpoint:?}"))
+}
+
+fn scoped(scope: KeyScope) -> StaticAuthBackend {
+    StaticAuthBackend::authenticated(Identity {
+        tenant_id: "ten_contract".to_owned(),
+        api_key_id: "key_contract".to_owned(),
+        scope,
+    })
+}
+
+const INSUFFICIENT_SCOPE: &str = "{\"error\":{\"code\":\"insufficient_scope\",\"message\":\"this API key has read scope; the request needs a full-scope key\",\"details\":{\"required_scope\":\"full\"}}}\n";
+
+/// DIVERGENCE: D53. A read key gets `403 insufficient_scope`, byte for byte, on every public
+/// route that is not a `GET` (and not `/mcp`), and a full key never does.
+#[tokio::test]
+async fn every_public_write_answers_403_for_a_read_key() {
+    let mut routes: Vec<(&str, &str)> = ENDPOINTS
+        .iter()
+        .filter(|e| !e.internal)
+        .map(|e| (e.method, e.template))
+        .collect();
+    let mut decided: Vec<(&str, &str)> = READ_KEY_ROUTES
+        .iter()
+        .map(|(method, template, _)| (*method, *template))
+        .collect();
+    routes.sort_unstable();
+    decided.sort_unstable();
+    assert_eq!(
+        decided, routes,
+        "every public route needs a read-scope decision"
+    );
+
+    let read = routers(scoped(KeyScope::Read), 1000, ApiState::detached());
+    let full = routers(scoped(KeyScope::Full), 1000, ApiState::detached());
+    for endpoint in ENDPOINTS.iter().filter(|e| !e.internal) {
+        let body = endpoint.body.as_bytes().to_vec();
+        let (status, text) = call(&read, endpoint, Some(KEY), body.clone()).await;
+        if read_key_allowed(endpoint) {
+            assert_ne!(code(&text), "insufficient_scope", "{endpoint:?}");
+        } else {
+            assert_eq!(
+                (status, text.as_str()),
+                (403, INSUFFICIENT_SCOPE),
+                "{endpoint:?}"
+            );
+        }
+        let (_, text) = call(&full, endpoint, Some(KEY), body).await;
+        assert_ne!(code(&text), "insufficient_scope", "{endpoint:?}");
+    }
+}
+
+/// DIVERGENCE: D53. The scope check runs after authentication and before routing and the
+/// rate limit: a read key's write to an unknown path is still `403`, a `HEAD` is a write
+/// for this purpose, a refusal carries no rate-limit headers and spends no token, and an
+/// unknown key is still `401`.
+#[tokio::test]
+async fn the_scope_check_runs_before_routing_and_the_rate_limit() {
+    async fn send(router: &Router, method: &str, path: &str, auth: &str) -> (u16, bool, String) {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header("authorization", auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+        let limited = response.headers().contains_key("x-ratelimit-limit");
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (status, limited, code(&String::from_utf8_lossy(&bytes)))
+    }
+
+    // One request a minute: the refusals below must not use it up.
+    let (public, _) = routers(scoped(KeyScope::Read), 1, ApiState::detached());
+    for (method, path) in [
+        ("POST", "/v1/no-such-route"),
+        ("PUT", "/v1/policies"),
+        ("PATCH", "/v1/config/pools"),
+    ] {
+        assert_eq!(
+            send(&public, method, path, KEY).await,
+            (403, false, "insufficient_scope".to_owned()),
+            "{method} {path}"
+        );
+    }
+    // A HEAD response has no body, so only its status and headers show the refusal.
+    let (status, limited, _) = send(&public, "HEAD", "/v1/models", KEY).await;
+    assert_eq!((status, limited), (403, false), "HEAD /v1/models");
+    let (status, limited, _) = send(&public, "GET", "/v1/no-such-route", KEY).await;
+    assert_eq!(
+        (status, limited),
+        (404, true),
+        "the GET spent the one token"
+    );
+    let (status, _, code) = send(&public, "GET", "/v1/models", KEY).await;
+    assert_eq!((status, code.as_str()), (429, "rate_limited"));
+
+    let (public, _) = routers(StaticAuthBackend::missing(), 1000, ApiState::detached());
+    assert_eq!(
+        send(&public, "POST", "/v1/recommend", KEY).await,
+        (401, false, "unauthorized".to_owned())
+    );
 }
 
 static SCHEMA: LazyLock<Schema> = LazyLock::new(|| Schema::sqlx(&MIGRATOR));
@@ -713,6 +859,16 @@ const REQUIRED: &[(&str, u16, &str)] = &[
     ),
     ("* public (unrouted)", 404, "not_found"),
     ("* internal (unrouted)", 404, "not_found"),
+    // v1.1 spec §4.1, Appendix A and B (D53).
+    ("POST /v1/recommend", 403, "insufficient_scope"),
+    ("POST /v1/telemetry", 403, "insufficient_scope"),
+    ("PUT /v1/config/pools", 403, "insufficient_scope"),
+    ("TOOL recommend_model", 200, "insufficient_scope"),
+    (
+        "POST /internal/v1/tenants/{id}/api-keys",
+        422,
+        "invalid_request",
+    ),
 ];
 
 /// Pairs the recording does not hold, each with its Rust test.
@@ -814,6 +970,20 @@ const RUST: &[(&str, u16, &str, &str, &str)] = &[
         "no_compliant_columns",
         "mcp.rs",
         "recommend_model_surfaces_the_privacy_codes",
+    ),
+    (
+        "TOOL recommend_model",
+        200,
+        "insufficient_scope",
+        "mcp.rs",
+        "a_read_key_calls_only_the_read_tools",
+    ),
+    (
+        "POST /internal/v1/tenants/{id}/api-keys",
+        422,
+        "invalid_request",
+        "internal.rs",
+        "read_scoped_keys_are_issued_listed_and_held_to_get",
     ),
     (
         "PUT /internal/v1/tenants/{id}/limits",
@@ -989,6 +1159,14 @@ fn middleware() -> BTreeMap<Pair, Evidence> {
                 "rate_limited",
                 "every_public_endpoint_answers_429_past_the_rate_limit",
             );
+            if !read_key_allowed(endpoint) {
+                add(
+                    endpoint,
+                    403,
+                    "insufficient_scope",
+                    "every_public_write_answers_403_for_a_read_key",
+                );
+            }
         }
         if endpoint.template != "/health/detail" {
             add(

@@ -377,6 +377,7 @@ async fn public_auth_answers_each_go_case() {
     let identity = Identity {
         tenant_id: "ten_1".to_owned(),
         api_key_id: "key_1".to_owned(),
+        scope: maverick_api::KeyScope::Full,
     };
     for (id, answer) in [
         ("auth-missing-header", Ok(PublicAuthDecision::Missing)),
@@ -472,6 +473,7 @@ async fn identity_and_actor_are_absent_until_set_and_round_trip() {
     let identity = Identity {
         tenant_id: "ten_1".to_owned(),
         api_key_id: "key_1".to_owned(),
+        scope: maverick_api::KeyScope::Full,
     };
     let router = auth_router(Arc::new(StaticAuthBackend::authenticated(identity)));
     assert_eq!(
@@ -610,6 +612,7 @@ async fn the_rate_limit_middleware_sets_the_go_headers() {
     let identity = Identity {
         tenant_id: given["identity"]["tenant_id"].as_str().unwrap().to_owned(),
         api_key_id: given["identity"]["api_key_id"].as_str().unwrap().to_owned(),
+        scope: maverick_api::KeyScope::Full,
     };
     let state = AuthState::new(
         Arc::new(StaticAuthBackend::authenticated(identity)),

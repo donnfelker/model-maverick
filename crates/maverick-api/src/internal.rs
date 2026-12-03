@@ -18,6 +18,7 @@ use maverick_domain::catalog::{RetirementBlocked, retention_window_error};
 use maverick_domain::gofmt::quote;
 use maverick_domain::gojson::{self, JsonValue, match_field};
 use maverick_domain::ids;
+use maverick_domain::keys::KeyScope;
 use maverick_domain::pricing::{mark_local, parse_pricing};
 use maverick_domain::spend::SpendCaps;
 use maverick_jobs::{JobClient, JobClientConfig};
@@ -282,6 +283,8 @@ pub(crate) fn api_key_json(key: &tenancy::ApiKey) -> JsonValue {
         ("status", string(&key.status)),
         ("created_at", time(key.created_at)),
         ("revoked_at", optional_time(key.revoked_at)),
+        // v1.1 §4.1 (D53): last, so the Go members keep their order.
+        ("scope", string(&key.scope)),
     ])
 }
 
@@ -335,6 +338,43 @@ fn decode_name(body: &[u8], strukt: &str, field: &'static str) -> Result<String,
         return Err(required_field(field));
     }
     Ok(out)
+}
+
+/// The `issueKeyRequest` body: `name` (required) and, from v1.1 §4.1 (D53), an optional
+/// `scope`. An absent, `null`, or empty scope is `full`; any value but `full` or `read` is
+/// `422 invalid_request` with details `{"field": "scope"}`.
+fn decode_issue_key(body: &[u8]) -> Result<(String, KeyScope), ApiError> {
+    const STRUKT: &str = "issueKeyRequest";
+    let value = strict::body_value(body)?;
+    let mut name = String::new();
+    let mut scope = String::new();
+    (|| -> Result<(), String> {
+        let Some(members) = strict::members(&value, STRUKT, "")? else {
+            return Ok(());
+        };
+        for (key, value) in members {
+            match match_field(key, &["name", "scope"]) {
+                Some("name") => strict::string(value, STRUKT, "name", &mut name)?,
+                Some(_) => strict::string(value, STRUKT, "scope", &mut scope)?,
+                None => return Err(strict::unknown(key)),
+            }
+        }
+        Ok(())
+    })()
+    .map_err(malformed)?;
+    if name.is_empty() {
+        return Err(required_field("name"));
+    }
+    if scope.is_empty() {
+        return Ok((name, KeyScope::Full));
+    }
+    match KeyScope::parse(&scope) {
+        Some(scope) => Ok((name, scope)),
+        None => Err(
+            invalid(format!("scope {} is not one of [full read]", quote(&scope)))
+                .detail("field", "scope"),
+        ),
+    }
 }
 
 /// `POST /internal/v1/tenants` (§7.1).
@@ -448,8 +488,8 @@ async fn mint(api: &ApiState, actor: &InternalActor, id: &str, request: Request)
     let body = read_body(request.into_body())
         .await
         .map_err(|response| Failure::Response(Box::new(response)))?;
-    let name = decode_name(&body, "issueKeyRequest", "name")?;
-    let key = provision::issue_key(db, &actor.0, id, &name).await?;
+    let (name, scope) = decode_issue_key(&body)?;
+    let key = provision::issue_key(db, &actor.0, id, &name, scope).await?;
     Ok(json(StatusCode::CREATED, &provision::issued_json(&key)))
 }
 

@@ -972,6 +972,7 @@ Base: `https://api.modelmaverick.dev/v1` (placeholder, plan §API). All requests
 ### 9.1 Authentication and rate limiting
 
 - Keys: `mk_live_` + 43 chars base62 (32 random bytes). Shown once at issue; stored as SHA-256. Lookup by hash; `revoked` or tenant `suspended` → `401 unauthorized` / `403 tenant_suspended`.
+- Scopes (v1.1 spec §4.1, D53): a key is `full` (default) or `read`. A read key may only `GET` on `/v1`, and on `/mcp` only call `get_policy` and `list_models`; anything else is `403 insufficient_scope`, checked after authentication and before the rate limit.
 - Rate limit: fixed-window per key, default 300 req/min (`ratelimit.rpm`), `429 rate_limited` with `Retry-After`. Headers on every response: `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`.
 
 ### 9.2 POST /v1/recommend
@@ -1491,6 +1492,7 @@ Flags: `--check` runs steps 1 and 2 only, changes nothing, and exits 0 when an u
 |---|---|---|
 | 401 | `unauthorized` | Missing/invalid/revoked key |
 | 403 | `tenant_suspended` | Valid key, suspended tenant |
+| 403 | `insufficient_scope` | Read-scoped key on a `/v1` method other than `GET`, or on the `recommend_model` MCP tool (v1.1 spec §4.1, D53) |
 | 404 | `not_found` | Resource absent or other-tenant |
 | 409 | `zero_retention_conflict` | Capture window vs zero-retention config |
 | 409 | `no_compliant_columns` | Zero-retention tenant, and no column in the pool holds valid zero-retention evidence (§7.1 step 3) |

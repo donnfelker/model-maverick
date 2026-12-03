@@ -6,6 +6,7 @@
 use std::io::Write;
 
 use maverick_api::provision;
+use maverick_domain::keys::KeyScope;
 use maverick_store::{is_not_found, tenancy};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -20,9 +21,15 @@ type Lookup<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 /// One `key` subcommand, after its flags parsed.
 pub(crate) enum KeyCommand<'a> {
-    Create { name: &'a str },
+    /// `scope` is v1.1 §4.1 (D53).
+    Create {
+        name: &'a str,
+        scope: KeyScope,
+    },
     List,
-    Revoke { id: &'a str },
+    Revoke {
+        id: &'a str,
+    },
 }
 
 /// D49: an origin is multi-tenant, so it has no implicit tenant.
@@ -92,8 +99,8 @@ async fn execute(
     let failed = |error: sqlx::Error| Some(error.to_string());
     let tenant = the_tenant(pool).await?;
     match command {
-        KeyCommand::Create { name } => {
-            let key = provision::issue_key(pool, actor, &tenant.id, name)
+        KeyCommand::Create { name, scope } => {
+            let key = provision::issue_key(pool, actor, &tenant.id, name, *scope)
                 .await
                 .map_err(failed)?;
             Ok(provision::issued_key_json(&key))

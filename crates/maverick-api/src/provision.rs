@@ -5,6 +5,7 @@
 use std::fmt;
 
 use maverick_domain::gojson::{self, JsonValue};
+use maverick_domain::keys::KeyScope;
 use maverick_domain::{ids, keys};
 use maverick_store::{catalog, tenancy};
 use sqlx::{Connection, PgConnection, PgExecutor, PgPool};
@@ -28,6 +29,8 @@ pub struct IssuedKey {
     pub name: String,
     pub last4: String,
     pub raw_key: String,
+    /// What the key may do (v1.1 spec §4.1, D53).
+    pub scope: KeyScope,
 }
 
 impl fmt::Debug for IssuedKey {
@@ -38,6 +41,7 @@ impl fmt::Debug for IssuedKey {
             .field("name", &self.name)
             .field("last4", &self.last4)
             .field("raw_key", &"<redacted>")
+            .field("scope", &self.scope)
             .finish()
     }
 }
@@ -86,16 +90,27 @@ async fn insert_key<'e>(
     db: impl PgExecutor<'e>,
     tenant_id: &str,
     name: &str,
+    scope: KeyScope,
 ) -> sqlx::Result<IssuedKey> {
     let minted = keys::mint_key();
     let id = ids::new(ids::prefix::API_KEY);
-    tenancy::create_api_key(db, &id, tenant_id, &minted.key_hash, &minted.last4, name).await?;
+    tenancy::create_scoped_api_key(
+        db,
+        &id,
+        tenant_id,
+        &minted.key_hash,
+        &minted.last4,
+        name,
+        scope.as_str(),
+    )
+    .await?;
     Ok(IssuedKey {
         id,
         tenant_id: tenant_id.to_owned(),
         name: name.to_owned(),
         last4: minted.last4,
         raw_key: minted.raw_key,
+        scope,
     })
 }
 
@@ -109,16 +124,17 @@ pub async fn create_tenant(db: &PgPool, actor: &str, name: &str) -> sqlx::Result
     Ok(tenant)
 }
 
-/// `POST /internal/v1/tenants/{id}/api-keys` (§7.4): a new key for `tenant_id`, then the
-/// `api_key.issue` audit line.
+/// `POST /internal/v1/tenants/{id}/api-keys` (§7.4): a new key for `tenant_id` with
+/// `scope` (v1.1 §4.1, D53), then the `api_key.issue` audit line.
 pub async fn issue_key(
     db: &PgPool,
     actor: &str,
     tenant_id: &str,
     name: &str,
+    scope: KeyScope,
 ) -> sqlx::Result<IssuedKey> {
-    let key = insert_key(db, tenant_id, name).await?;
-    audit::api_key_issue(actor, tenant_id, &key.id, name, &key.last4);
+    let key = insert_key(db, tenant_id, name, scope).await?;
+    audit::api_key_issue(actor, tenant_id, &key.id, name, &key.last4, scope);
     Ok(key)
 }
 
@@ -153,10 +169,17 @@ pub async fn bootstrap(conn: &mut PgConnection, name: &str) -> sqlx::Result<Opti
         return Ok(None);
     }
     let (tenant, columns) = insert_tenant(&mut tx, name).await?;
-    let key = insert_key(&mut *tx, &tenant.id, BOOTSTRAP_KEY_NAME).await?;
+    let key = insert_key(&mut *tx, &tenant.id, BOOTSTRAP_KEY_NAME, KeyScope::Full).await?;
     tx.commit().await?;
     audit::tenant_create(BOOTSTRAP_ACTOR, &tenant.id, name, columns);
-    audit::api_key_issue(BOOTSTRAP_ACTOR, &tenant.id, &key.id, &key.name, &key.last4);
+    audit::api_key_issue(
+        BOOTSTRAP_ACTOR,
+        &tenant.id,
+        &key.id,
+        &key.name,
+        &key.last4,
+        key.scope,
+    );
     Ok(Some(Bootstrapped { tenant, key }))
 }
 
@@ -167,7 +190,8 @@ pub fn api_key_json(key: &tenancy::ApiKey) -> String {
 }
 
 /// A key just issued, as `POST /internal/v1/tenants/{id}/api-keys` answers it:
-/// `{"id", "key"}`, the only time the raw key is shown.
+/// `{"id", "key", "scope"}`, the only time the raw key is shown. `scope` is the v1.1 §4.1
+/// addition (D53).
 #[must_use]
 pub fn issued_key_json(key: &IssuedKey) -> String {
     gojson::marshal(&issued_json(key))
@@ -178,6 +202,10 @@ pub(crate) fn issued_json(key: &IssuedKey) -> JsonValue {
         [
             ("id".to_owned(), JsonValue::String(key.id.clone())),
             ("key".to_owned(), JsonValue::String(key.raw_key.clone())),
+            (
+                "scope".to_owned(),
+                JsonValue::String(key.scope.as_str().to_owned()),
+            ),
         ]
         .into_iter()
         .collect(),
@@ -196,13 +224,14 @@ mod tests {
             name: "app".to_owned(),
             last4: "wxyz".to_owned(),
             raw_key: "mk_live_secretwxyz".to_owned(),
+            scope: KeyScope::Read,
         };
         let shown = format!("{key:?}");
         assert!(!shown.contains("mk_live_secret"), "{shown}");
         assert!(shown.contains("wxyz"), "{shown}");
         assert_eq!(
             issued_key_json(&key),
-            r#"{"id":"key_1","key":"mk_live_secretwxyz"}"#
+            r#"{"id":"key_1","key":"mk_live_secretwxyz","scope":"read"}"#
         );
     }
 }

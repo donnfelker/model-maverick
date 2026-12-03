@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "insert into api_keys (id, tenant_id, key_hash, last4, name)\n         values ($1, $2, $3, $4, $5)\n         returning id, tenant_id, key_hash, last4, name, status, created_at, revoked_at",
+  "query": "update api_keys\n         set status = 'revoked',\n             revoked_at = now()\n         where id = $1\n         returning id, tenant_id, key_hash, last4, name, status, created_at, revoked_at, scope",
   "describe": {
     "columns": [
       {
@@ -90,14 +90,21 @@
             "name": "revoked_at"
           }
         }
+      },
+      {
+        "ordinal": 8,
+        "name": "scope",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "scope"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Text",
-        "Text",
-        "Bytea",
-        "Text",
         "Text"
       ]
     },
@@ -109,8 +116,9 @@
       false,
       false,
       false,
-      true
+      true,
+      false
     ]
   },
-  "hash": "09f44e60d8d3394b4d1f9b80b3a0af65637671510b7700000ddeffbd0de96e09"
+  "hash": "3645791b699098b0b7495297163a095d6ce1fb39a463917de6271202385cbd92"
 }

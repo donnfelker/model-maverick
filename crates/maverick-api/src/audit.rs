@@ -6,6 +6,7 @@
 
 use std::fmt;
 
+use maverick_domain::keys::KeyScope;
 use serde::Serialize;
 
 /// The first character of a [`JsonField`]'s `Debug` text. The engine's slog layer
@@ -87,8 +88,15 @@ fn tenant_status(actor: &str, action: &str, tenant_id: &str, status: &str) {
     );
 }
 
-/// `api_key.issue` (tenant_id, api_key_id, name, last4).
-pub fn api_key_issue(actor: &str, tenant_id: &str, api_key_id: &str, name: &str, last4: &str) {
+/// `api_key.issue` (tenant_id, api_key_id, name, last4, and the v1.1 `scope`, D53).
+pub fn api_key_issue(
+    actor: &str,
+    tenant_id: &str,
+    api_key_id: &str,
+    name: &str,
+    last4: &str,
+    scope: KeyScope,
+) {
     tracing::info!(
         audit = true,
         actor,
@@ -97,6 +105,7 @@ pub fn api_key_issue(actor: &str, tenant_id: &str, api_key_id: &str, name: &str,
         api_key_id,
         name,
         last4,
+        scope = scope.as_str(),
         "internal provisioning write"
     );
 }
