@@ -356,6 +356,33 @@ pub async fn delete_captures_for_recommendations_before<'e>(
     .await
 }
 
+/// `history_prune` with per-tenant retention (v1.1 §4.2): hard-deletes the captures of
+/// recommendations past their tenant's retention and returns their identities. A tenant
+/// with `retention_days_override` keeps `now` minus that many days (24 hours each, as
+/// `chrono` subtracts days in UTC); every other tenant keeps `default_cutoff`. Rust only.
+pub async fn delete_captures_past_retention<'e>(
+    db: impl PgExecutor<'e>,
+    now: DateTime<Utc>,
+    default_cutoff: DateTime<Utc>,
+) -> sqlx::Result<Vec<DeletedCapture>> {
+    sqlx::query_as!(
+        DeletedCapture,
+        "delete from debug_captures d
+         using recommendations r
+         where d.recommendation_id = r.id
+           and r.created_at < coalesce(
+               $1::timestamptz - make_interval(
+                   hours => 24 * (select t.retention_days_override
+                                  from tenants t where t.id = r.tenant_id)),
+               $2)
+         returning d.id, d.tenant_id",
+        now,
+        default_cutoff
+    )
+    .fetch_all(db)
+    .await
+}
+
 /// `InsertCaptureAccessLog`. `action` is `replay`, `read`, or `delete`.
 pub async fn insert_capture_access_log<'e>(
     db: impl PgExecutor<'e>,

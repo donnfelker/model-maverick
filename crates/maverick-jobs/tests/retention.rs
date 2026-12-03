@@ -92,13 +92,23 @@ async fn seed_old_results(pool: &PgPool) {
 }
 
 async fn recommendation(pool: &PgPool, id: &str, created_at: DateTime<Utc>) {
+    recommendation_of(pool, ("ten_1", "key_1"), id, created_at).await;
+}
+
+/// A recommendation of `(tenant, key)`, backdated to `created_at`.
+async fn recommendation_of(
+    pool: &PgPool,
+    (tenant_id, api_key_id): (&str, &str),
+    id: &str,
+    created_at: DateTime<Utc>,
+) {
     let empty = JsonRawValue::from_string("{}".to_owned()).unwrap();
     decisions::create_recommendation(
         pool,
         &NewRecommendation {
             id,
-            tenant_id: "ten_1",
-            api_key_id: "key_1",
+            tenant_id,
+            api_key_id,
             prompt_hash: Some("h"),
             request: &empty,
             classification: &empty,
@@ -353,6 +363,130 @@ async fn history_prune_deletes_aged_rows_and_keeps_recent_ones() {
             &format!("delete by {HISTORY_PRUNE_ACTOR}")
         ]
     );
+    pool.close().await;
+    db.close().await;
+}
+
+/// Spec v1.1 §4.2 (D57): a tenant's retention override replaces
+/// `history.retention_days` for that tenant's rows only, shorter or longer.
+#[tokio::test]
+async fn history_prune_keeps_each_tenant_for_its_own_retention() {
+    let Some(db) = maverick_testdb::database(&SCHEMA).await else {
+        return;
+    };
+    let pool = db.pool().await;
+    seed_tenant(&pool).await;
+    for (tenant, key, days) in [
+        ("ten_short", "key_short", 30),
+        ("ten_long", "key_long", 400),
+    ] {
+        tenancy::create_tenant(&pool, tenant, "Override", &[2; 32])
+            .await
+            .expect("tenant");
+        tenancy::create_api_key(&pool, key, tenant, key.as_bytes(), "abcd", "")
+            .await
+            .expect("key");
+        tenancy::set_tenant_limits(
+            &pool,
+            tenant,
+            &tenancy::TenantLimitsUpdate {
+                retention_days: Some(Some(days)),
+                ..tenancy::TenantLimitsUpdate::default()
+            },
+        )
+        .await
+        .expect("retention override");
+    }
+    let days = chrono::Duration::days;
+    for (owner, id, age) in [
+        // The default tenant: 365 days.
+        (("ten_1", "key_1"), "rec_default_370d", days(370)),
+        (("ten_1", "key_1"), "rec_default_200d", days(200)),
+        // 30 days. A row exactly at the cutoff stays, as with the default.
+        (("ten_short", "key_short"), "rec_short_31d", days(31)),
+        (("ten_short", "key_short"), "rec_short_30d", days(30)),
+        (
+            ("ten_short", "key_short"),
+            "rec_short_30d_1s",
+            days(30) + chrono::Duration::seconds(1),
+        ),
+        (("ten_short", "key_short"), "rec_short_29d", days(29)),
+        // 400 days: longer than the default.
+        (("ten_long", "key_long"), "rec_long_370d", days(370)),
+        (("ten_long", "key_long"), "rec_long_401d", days(401)),
+    ] {
+        recommendation_of(&pool, owner, id, now() - age).await;
+    }
+    for (id, rec) in [
+        ("out_short_31d", "rec_short_31d"),
+        ("out_short_29d", "rec_short_29d"),
+        ("out_long_370d", "rec_long_370d"),
+    ] {
+        decisions::create_outcome(&pool, id, rec, "col_a", "success", "direct", None)
+            .await
+            .expect("outcome");
+    }
+    capture::create_debug_capture(
+        &pool,
+        &NewDebugCapture {
+            id: "cap_short",
+            tenant_id: "ten_short",
+            window_id: None,
+            recommendation_id: "rec_short_31d",
+            ciphertext: b"sealed",
+            nonce: &[0; 12],
+            capture_key_version: 1,
+            expires_at: now() + hours(48),
+        },
+    )
+    .await
+    .expect("capture");
+
+    let out = retention::run_history_prune(
+        &deps(&pool),
+        &DayArgs {
+            day: "2026-09-28".to_owned(),
+        },
+        now(),
+    )
+    .await
+    .expect("history_prune");
+    // The reported cutoff is the default tenants' cutoff.
+    assert_eq!(out.cutoff, "2025-09-28T10:00:00Z");
+    assert_eq!(
+        (
+            out.deleted_recommendations,
+            out.deleted_outcomes,
+            out.deleted_captures
+        ),
+        (4, 1, 1),
+        "{out:?}"
+    );
+    let recs: Vec<String> = sqlx::query_scalar("SELECT id FROM recommendations ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        recs,
+        [
+            "rec_default_200d",
+            "rec_long_370d",
+            "rec_short_29d",
+            "rec_short_30d"
+        ]
+    );
+    let outcomes: Vec<String> = sqlx::query_scalar("SELECT id FROM outcomes ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(outcomes, ["out_long_370d", "out_short_29d"]);
+    let log: Vec<(String, String)> = sqlx::query_as(
+        "SELECT action, actor FROM capture_access_log WHERE capture_id = 'cap_short'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(log, [("delete".to_owned(), HISTORY_PRUNE_ACTOR.to_owned())]);
     pool.close().await;
     db.close().await;
 }

@@ -1292,12 +1292,16 @@ async fn limits_set_keep_and_clear_the_quota_override() {
     let (status, body) = seam
         .ops("PUT", &path, r#"{"classification_daily_quota":25}"#)
         .await;
+    // The other limits echo their config defaults (v1.1 §4.2, D57).
     assert_eq!(
         (status, quota(&body)),
-        (200, json!({"classification_daily_quota": 25}))
+        (
+            200,
+            json!({"rpm": 300, "history_retention_days": 365, "classification_daily_quota": 25})
+        )
     );
     let (_, body) = seam.ops("PUT", &path, "{}").await;
-    assert_eq!(quota(&body), json!({"classification_daily_quota": 25}));
+    assert_eq!(quota(&body)["classification_daily_quota"], 25);
     assert_eq!(
         tenancy::get_tenant(&pool, &id)
             .await
@@ -1308,7 +1312,7 @@ async fn limits_set_keep_and_clear_the_quota_override() {
     let (_, body) = seam
         .ops("PUT", &path, r#"{"classification_daily_quota":null}"#)
         .await;
-    assert_eq!(quota(&body), json!({"classification_daily_quota": 1000}));
+    assert_eq!(quota(&body)["classification_daily_quota"], 1000);
     assert_eq!(
         tenancy::get_tenant(&pool, &id)
             .await

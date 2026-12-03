@@ -38,6 +38,7 @@ fn router_for(pool: &PgPool, tenant: &str, config: RecommendConfig) -> Router {
             tenant_id: tenant.to_owned(),
             api_key_id: format!("key_{tenant}"),
             scope: maverick_api::KeyScope::Full,
+            rpm_override: None,
         })),
         keys::parse_internal_tokens("ops:alpha").unwrap(),
         RateLimiter::new(10_000),

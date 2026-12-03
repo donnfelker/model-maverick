@@ -57,7 +57,9 @@ vectors are `crates/sdk-conformance/vectors/features.v1.json`.
   The scope check runs after authentication and before the rate limit, so a
   refused request spends no token and carries no `X-RateLimit-*` headers.
 - **Rate limit**: fixed window per key, default 300 requests/minute
-  (`MAVERICK_RATELIMIT_RPM`). Every authenticated response carries:
+  (`MAVERICK_RATELIMIT_RPM`). A tenant can have its own limit, set through
+  `PUT /internal/v1/tenants/{id}/limits` (v1.1 §4.2, D57). It applies to each
+  of the tenant's keys. Every authenticated response carries:
 
   ```
   X-RateLimit-Limit: 300
@@ -1177,7 +1179,7 @@ All 20 routes:
 | PUT | `/internal/v1/tenants/{id}/pools` | Replace pools (as `PUT /v1/config/pools`) |
 | PUT | `/internal/v1/tenants/{id}/weights` | Replace weights (as `PUT /v1/config/weights`) |
 | PUT | `/internal/v1/tenants/{id}/constraints` | Replace constraints (as `PUT /v1/config/constraints`) |
-| PUT | `/internal/v1/tenants/{id}/limits` | Set the classification quota override (D4) |
+| PUT | `/internal/v1/tenants/{id}/limits` | Set the rate limit, history retention, and classification quota overrides (D4, D57) |
 | GET | `/internal/v1/alerts` | Operator alert feed |
 | POST | `/internal/v1/columns` | Create a catalog column |
 | PUT | `/internal/v1/columns/{id}` | Edit a column |
@@ -1274,14 +1276,35 @@ idempotent and takes effect on the next request. An unknown key is `404`.
 
 ### PUT /internal/v1/tenants/{id}/limits
 
-`{"classification_daily_quota": 500}` sets the tenant's daily classification
-quota (D4). An absent field keeps the current override, `null` clears it, and
-a value must be at least 0. The reply is the effective quota: the override,
-or `MAVERICK_CLASSIFIER_DAILY_QUOTA` (default 1000) when there is none.
+`{"rpm": 600, "history_retention_days": 90, "classification_daily_quota": 500}`
+sets the tenant's overrides (v1.1 §4.2, D57; the quota is D4). Each field is
+optional. An absent field keeps the current override, and `null` clears it.
+The bounds are:
+
+| Field | Bound | Default without an override |
+|---|---|---|
+| `rpm` | 1 to 10000 requests a minute, for each of the tenant's keys | `MAVERICK_RATELIMIT_RPM` (300) |
+| `history_retention_days` | 30 to 3650 days of the tenant's recommendations, outcomes, and captures | `MAVERICK_HISTORY_RETENTION_DAYS` (365) |
+| `classification_daily_quota` | at least 0 classifier calls a day | `MAVERICK_CLASSIFIER_DAILY_QUOTA` (1000) |
+
+A value outside its bound is `422 invalid_request`, and nothing is written. The
+checks run in the table's order, after the whole body decodes, so a value that
+is not an integer or an unknown field is reported first:
 
 ```json
-{ "classification_daily_quota": 500 }
+{"error":{"code":"invalid_request","message":"rpm must be between 1 and 10000","details":{"field":"rpm"}}}
 ```
+
+The reply has all three effective values: the override, or the default when
+there is none.
+
+```json
+{ "rpm": 600, "history_retention_days": 90, "classification_daily_quota": 500 }
+```
+
+A new `rpm` applies from the tenant's next request. The key's count for the
+current minute carries over. A new retention applies at the next daily
+`history_prune`.
 
 ### POST /internal/v1/columns
 

@@ -609,6 +609,7 @@ async fn the_stdio_transport_binds_the_run_identity() {
         tenant_id: "ten_stdio".to_owned(),
         api_key_id: "key_ten_stdio".to_owned(),
         scope: maverick_api::KeyScope::Full,
+        rpm_override: None,
     };
     let input = format!(
         "{INITIALIZE}\n{INITIALIZED}\n\n{}\nnot json\n",
@@ -745,6 +746,7 @@ async fn a_read_key_calls_only_the_read_tools() {
         tenant_id: "ten_scope".to_owned(),
         api_key_id: "key_ten_scope_read".to_owned(),
         scope: maverick_api::KeyScope::Read,
+        rpm_override: None,
     };
     let input = format!("{INITIALIZE}\n{}\n", call(2, "recommend_model", &declared));
     let mut output = Vec::new();

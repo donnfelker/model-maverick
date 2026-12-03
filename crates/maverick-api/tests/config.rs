@@ -40,6 +40,7 @@ fn key_of(tenant: &str) -> StaticAuthBackend {
         tenant_id: tenant.to_owned(),
         api_key_id: format!("key_{tenant}"),
         scope: maverick_api::KeyScope::Full,
+        rpm_override: None,
     })
 }
 

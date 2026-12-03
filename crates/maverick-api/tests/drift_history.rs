@@ -53,6 +53,7 @@ fn router(pool: &PgPool, scope: KeyScope) -> Router {
             tenant_id: "ten_drift".to_owned(),
             api_key_id: "key_drift".to_owned(),
             scope,
+            rpm_override: None,
         })),
         keys::parse_internal_tokens("ops:alpha").unwrap(),
         RateLimiter::new(10_000),

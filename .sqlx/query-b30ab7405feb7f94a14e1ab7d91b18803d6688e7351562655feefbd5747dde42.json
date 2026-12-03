@@ -1,0 +1,58 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update tenants\n         set rpm_override = case when $2 then $3 else rpm_override end,\n             retention_days_override = case when $4 then $5 else retention_days_override end,\n             classification_quota_override =\n                 case when $6 then $7 else classification_quota_override end,\n             updated_at = now()\n         where id = $1\n         returning rpm_override, retention_days_override, classification_quota_override",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "rpm_override",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tenants",
+            "name": "rpm_override"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "retention_days_override",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tenants",
+            "name": "retention_days_override"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "classification_quota_override",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tenants",
+            "name": "classification_quota_override"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bool",
+        "Int4",
+        "Bool",
+        "Int4",
+        "Bool",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "b30ab7405feb7f94a14e1ab7d91b18803d6688e7351562655feefbd5747dde42"
+}

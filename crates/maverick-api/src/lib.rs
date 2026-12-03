@@ -359,6 +359,9 @@ pub struct Identity {
     pub api_key_id: String,
     /// What the key may do (v1.1 spec §4.1, D53).
     pub scope: KeyScope,
+    /// The tenant's requests-a-minute override for each of its keys (v1.1 spec §4.2).
+    /// `None`: the limiter's `ratelimit.rpm`.
+    pub rpm_override: Option<u32>,
 }
 
 /// Identity attached to an authenticated internal request: the matching token's label,
@@ -515,6 +518,11 @@ impl PublicAuthBackend for PgAuthBackend {
                     tenant_id: auth.tenant_id,
                     api_key_id: auth.key_id,
                     scope,
+                    // The seam writes 1 to 10000. Another stored value is no override.
+                    rpm_override: auth
+                        .tenant_rpm_override
+                        .and_then(|rpm| u32::try_from(rpm).ok())
+                        .filter(|rpm| *rpm > 0),
                 })),
             }
         })
@@ -564,6 +572,7 @@ fn default_auth_state() -> AuthState {
             tenant_id: "ten_test".to_owned(),
             api_key_id: "key_test".to_owned(),
             scope: KeyScope::Full,
+            rpm_override: None,
         })),
         keys::parse_internal_tokens("ops:alpha").expect("valid internal test token"),
         RateLimiter::new(300),
@@ -634,6 +643,14 @@ impl RateLimiter {
     }
 
     pub fn check(&self, key_id: &str) -> RateLimitDecision {
+        self.check_limit(key_id, None)
+    }
+
+    /// [`check`](Self::check) with `limit` in place of the configured limit when it is
+    /// set: a tenant's override (v1.1 spec §4.2). The bucket is still the key's, so a
+    /// changed limit applies to the count the key already has this minute.
+    pub fn check_limit(&self, key_id: &str, limit: Option<u32>) -> RateLimitDecision {
+        let limit = limit.map_or(self.limit, u64::from);
         let now = self.clock.unix_seconds();
         let window_start = now.div_euclid(60) * 60;
         let reset_at = window_start + 60;
@@ -660,9 +677,9 @@ impl RateLimiter {
         bucket.count = bucket.count.saturating_add(1);
 
         RateLimitDecision {
-            allowed: bucket.count <= self.limit,
-            limit: self.limit,
-            remaining: self.limit.saturating_sub(bucket.count),
+            allowed: bucket.count <= limit,
+            limit,
+            remaining: limit.saturating_sub(bucket.count),
             reset_at,
             retry_after: (reset_at - now).max(1) as u64,
         }
@@ -991,7 +1008,9 @@ pub async fn rate_limit(
     let Some(identity) = request.extensions().get::<Identity>() else {
         return next.run(request).await;
     };
-    let decision = state.limiter.check(&identity.api_key_id);
+    let decision = state
+        .limiter
+        .check_limit(&identity.api_key_id, identity.rpm_override);
 
     if decision.allowed {
         let mut response = next.run(request).await;
@@ -1439,6 +1458,7 @@ mod tests {
                 tenant_id: "ten_1".to_owned(),
                 api_key_id: "key_1".to_owned(),
                 scope: KeyScope::Full,
+                rpm_override: None,
             }),
         ));
         let state = state_with_backend(backend.clone(), RateLimiter::new(300));
@@ -1506,6 +1526,7 @@ mod tests {
                 tenant_id: "ten_1".to_owned(),
                 api_key_id: "key_1".to_owned(),
                 scope: KeyScope::Full,
+                rpm_override: None,
             }),
         ));
         let state = state_with_backend(backend.clone(), RateLimiter::new(300));
@@ -1652,6 +1673,25 @@ mod tests {
     }
 
     #[test]
+    fn a_limit_override_replaces_the_configured_limit_for_that_check() {
+        let clock = FixedClock::new(1_783_339_230);
+        let limiter = RateLimiter::with_clock(5, clock);
+        // A tenant's override (v1.1 spec §4.2): 1 a minute.
+        let first = limiter.check_limit("key_1", Some(1));
+        assert_eq!((first.allowed, first.limit, first.remaining), (true, 1, 0));
+        let second = limiter.check_limit("key_1", Some(1));
+        assert_eq!((second.allowed, second.limit), (false, 1));
+        // Without the override the same bucket counts against the configured 5.
+        let third = limiter.check_limit("key_1", None);
+        assert_eq!((third.allowed, third.limit, third.remaining), (true, 5, 2));
+        assert_eq!(limiter.check("key_1").remaining, 1);
+        // A larger override lets the key past the configured limit.
+        let wide = limiter.check_limit("key_1", Some(10));
+        assert_eq!((wide.allowed, wide.limit, wide.remaining), (true, 10, 5));
+        assert!(!limiter.check("key_1").allowed);
+    }
+
+    #[test]
     fn rate_limiter_uses_aligned_fixed_windows_and_isolates_keys() {
         let clock = FixedClock::new(1_783_339_230);
         let limiter = RateLimiter::with_clock(2, clock.clone());
@@ -1689,6 +1729,7 @@ mod tests {
                 tenant_id: "ten_1".to_owned(),
                 api_key_id: "key_1".to_owned(),
                 scope: KeyScope::Full,
+                rpm_override: None,
             })),
             tokens(),
             RateLimiter::with_clock(1, clock),

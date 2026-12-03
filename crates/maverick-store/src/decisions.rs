@@ -308,6 +308,30 @@ pub async fn delete_recommendations_before<'e>(
         .map(|done| done.rows_affected())
 }
 
+/// `history_prune` with per-tenant retention (v1.1 §4.2): hard-deletes the
+/// recommendations past their tenant's retention and returns the count. The cutoff is as
+/// in [`crate::capture::delete_captures_past_retention`]. Run it after the captures and
+/// outcomes that reference them. Rust only.
+pub async fn delete_recommendations_past_retention<'e>(
+    db: impl PgExecutor<'e>,
+    now: DateTime<Utc>,
+    default_cutoff: DateTime<Utc>,
+) -> sqlx::Result<u64> {
+    sqlx::query!(
+        "delete from recommendations r
+         where r.created_at < coalesce(
+               $1::timestamptz - make_interval(
+                   hours => 24 * (select t.retention_days_override
+                                  from tenants t where t.id = r.tenant_id)),
+               $2)",
+        now,
+        default_cutoff
+    )
+    .execute(db)
+    .await
+    .map(|done| done.rows_affected())
+}
+
 // ---- classification_cache.sql ----
 
 /// `GetClassificationCache`.
@@ -492,6 +516,31 @@ pub async fn delete_outcomes_for_recommendations_before<'e>(
          where o.recommendation_id = r.id
            and r.created_at < $1",
         cutoff
+    )
+    .execute(db)
+    .await
+    .map(|done| done.rows_affected())
+}
+
+/// `history_prune` with per-tenant retention (v1.1 §4.2): deletes the outcomes of
+/// recommendations past their tenant's retention, whatever the outcome's own age. The
+/// cutoff is as in [`crate::capture::delete_captures_past_retention`]. Rust only.
+pub async fn delete_outcomes_past_retention<'e>(
+    db: impl PgExecutor<'e>,
+    now: DateTime<Utc>,
+    default_cutoff: DateTime<Utc>,
+) -> sqlx::Result<u64> {
+    sqlx::query!(
+        "delete from outcomes o
+         using recommendations r
+         where o.recommendation_id = r.id
+           and r.created_at < coalesce(
+               $1::timestamptz - make_interval(
+                   hours => 24 * (select t.retention_days_override
+                                  from tenants t where t.id = r.tenant_id)),
+               $2)",
+        now,
+        default_cutoff
     )
     .execute(db)
     .await

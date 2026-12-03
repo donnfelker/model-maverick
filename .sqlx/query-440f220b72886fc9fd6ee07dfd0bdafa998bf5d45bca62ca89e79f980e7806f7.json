@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from outcomes o\n         using recommendations r\n         where o.recommendation_id = r.id\n           and r.created_at < coalesce(\n               $1::timestamptz - make_interval(\n                   hours => 24 * (select t.retention_days_override\n                                  from tenants t where t.id = r.tenant_id)),\n               $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "440f220b72886fc9fd6ee07dfd0bdafa998bf5d45bca62ca89e79f980e7806f7"
+}

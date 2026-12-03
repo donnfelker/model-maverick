@@ -24,6 +24,7 @@ Migrations live in `crates/maverick-store/migrations/` and run in order through 
 | `0014_api_key_scope.sql` | API key scopes: `api_keys.scope` is `full` (default) or `read` (D53). |
 | `0016_drift.sql` | The nightly drift results: `drift_deltas` and `drift_rank_changes`. |
 | `0017_batch_drift_night.sql` | `batches.drift_night`: the night each batch's drift report covered. |
+| `0018_tenant_limits.sql` | Per-tenant rate limit and history retention overrides: `tenants.rpm_override` and `tenants.retention_days_override` (D57). |
 
 `maverick migrate` runs these, then runs `graphile_worker`'s own migrations on the same database.
 
@@ -31,7 +32,7 @@ Migrations live in `crates/maverick-store/migrations/` and run in order through 
 
 **Tenants and access**
 
-- `tenants`: the tenant record (status, the prompt HMAC key, the classifier quota override).
+- `tenants`: the tenant record (status, the prompt HMAC key, and the rate limit, history retention, and classifier quota overrides).
 - `api_keys`: public API keys (a sha256 hash, the last four characters, a status, and a scope (`full` or `read`)).
 - `pools`, `tenant_weights`, `tenant_constraints`: the tenant's model pools, per-capability value weights and quality bar, and the max cost, max latency, zero-retention flag, telemetry opt-out, and cost-aware affinity setting.
 

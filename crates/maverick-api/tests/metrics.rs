@@ -271,6 +271,7 @@ async fn request_metrics_are_recorded_with_fixed_labels() {
         tenant_id: TENANT.to_owned(),
         api_key_id: KEY.to_owned(),
         scope: maverick_api::KeyScope::Full,
+        rpm_override: None,
     };
     let config = RecommendConfig::default();
     recommend(

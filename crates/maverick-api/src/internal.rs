@@ -64,6 +64,10 @@ pub struct InternalSettings {
     pub cold_start_nights: u32,
     /// `classifier.daily_quota`, the effective quota without a tenant override (D4).
     pub default_classification_quota: u32,
+    /// `ratelimit.rpm` and `history.retention_days`: the effective rate limit and history
+    /// retention without a tenant override (v1.1 §4.2). The limits PUT echoes them.
+    pub default_rpm: u32,
+    pub default_history_retention_days: u32,
     /// Today's date for `cold_start_until` and the guard's clock (tests pin it).
     pub clock: Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>,
     /// One model lister per provider with an operator key, for the models refresh (spec
@@ -82,6 +86,8 @@ impl InternalSettings {
             role: config.role,
             cold_start_nights: config.catalog_cold_start_nights,
             default_classification_quota: config.classifier_daily_quota,
+            default_rpm: config.ratelimit_rpm,
+            default_history_retention_days: config.history_retention_days,
             runner_repeats: config.runner_repeats,
             spend_caps: SpendCaps {
                 nightly_usd: config.spend_nightly_cap_usd,
@@ -103,6 +109,8 @@ impl Default for InternalSettings {
             role: Role::Origin,
             cold_start_nights: 5,
             default_classification_quota: 1000,
+            default_rpm: 300,
+            default_history_retention_days: 365,
             clock: Arc::new(Utc::now),
             model_listers: Vec::new(),
             runner_repeats: 0,
@@ -120,6 +128,11 @@ impl fmt::Debug for InternalSettings {
             .field(
                 "default_classification_quota",
                 &self.default_classification_quota,
+            )
+            .field("default_rpm", &self.default_rpm)
+            .field(
+                "default_history_retention_days",
+                &self.default_history_retention_days,
             )
             .field(
                 "model_listers",
@@ -606,9 +619,10 @@ async fn replace(
     ))
 }
 
-/// `PUT /internal/v1/tenants/{id}/limits` (D4, spec §13): `{classification_daily_quota?}`.
-/// An absent field keeps the override, `null` clears it, and a value must be at least 0.
-/// The response echoes the effective values.
+/// `PUT /internal/v1/tenants/{id}/limits` (D4, spec §13; v1.1 §4.2, D57):
+/// `{rpm?, history_retention_days?, classification_daily_quota?}`. An absent field keeps
+/// its override, `null` clears it, and a value must be within its bound (1 to 10000, 30 to
+/// 3650, at least 0). The response echoes all three effective values.
 pub(crate) async fn limits(
     State(api): State<ApiState>,
     Extension(actor): Extension<InternalActor>,
@@ -634,64 +648,107 @@ async fn replace_limits(
     request: Request,
 ) -> Handled {
     let db = pool_of(api)?;
-    let tenant = tenant_or_404(db, id).await?;
+    tenant_or_404(db, id).await?;
     let body = read_body(request.into_body())
         .await
         .map_err(|response| Failure::Response(Box::new(response)))?;
-    let quota = decode_limits(&body)?;
-    let tenant = match quota {
-        None => tenant,
-        Some(quota) => tenancy::set_tenant_classification_quota(db, id, quota).await?,
-    };
+    let update = decode_limits(&body)?;
+    let limits = tenancy::set_tenant_limits(db, id, &update).await?;
     audit::limits_replace(actor.audit(), id);
-    let effective = tenant.classification_quota_override.map_or(
-        i64::from(api.internal().default_classification_quota),
-        i64::from,
-    );
+    let settings = api.internal();
+    let effective = |value: Option<i32>, default: u32| {
+        JsonValue::Number(value.map_or(i64::from(default), i64::from).to_string())
+    };
     Ok(json(
         StatusCode::OK,
-        &object(vec![(
-            "classification_daily_quota",
-            JsonValue::Number(effective.to_string()),
-        )]),
+        &object(vec![
+            ("rpm", effective(limits.rpm_override, settings.default_rpm)),
+            (
+                "history_retention_days",
+                effective(
+                    limits.retention_days_override,
+                    settings.default_history_retention_days,
+                ),
+            ),
+            (
+                "classification_daily_quota",
+                effective(
+                    limits.classification_quota_override,
+                    settings.default_classification_quota,
+                ),
+            ),
+        ]),
     ))
 }
 
-/// `None`: the field was absent (keep). `Some(None)`: `null` (clear).
-fn decode_limits(body: &[u8]) -> Result<Option<Option<i32>>, ApiError> {
+/// The limits fields, their bounds (v1.1 §4.2; D4 for the quota), and the bound's
+/// message. In the order the bounds are checked.
+const LIMITS: [(&str, i64, i64, &str); 3] = [
+    ("rpm", 1, 10_000, "rpm must be between 1 and 10000"),
+    (
+        "history_retention_days",
+        30,
+        3_650,
+        "history_retention_days must be between 30 and 3650",
+    ),
+    (
+        "classification_daily_quota",
+        0,
+        i32::MAX as i64,
+        "classification_daily_quota must be at least 0",
+    ),
+];
+
+/// The strict `limitsRequest` body. For each field, `None` means it was absent (keep)
+/// and `Some(None)` means `null` (clear). A value outside its bound is
+/// `422 invalid_request` with `{"field": <name>}`, checked in [`LIMITS`] order after the
+/// whole body decodes.
+fn decode_limits(body: &[u8]) -> Result<tenancy::TenantLimitsUpdate, ApiError> {
     const STRUCT: &str = "limitsRequest";
+    let names = LIMITS.map(|(name, ..)| name);
     let value = strict::body_value(body)?;
-    let quota = (|| -> Result<Option<Option<i64>>, String> {
-        let mut out = None;
+    let fields = (|| -> Result<[Option<Option<i64>>; 3], String> {
+        let mut out = [None; 3];
         let Some(members) = strict::members(&value, STRUCT, "")? else {
-            return Ok(None);
+            return Ok(out);
         };
         for (key, value) in members {
-            match match_field(key, &["classification_daily_quota"]) {
-                Some(_) => {
-                    out = Some(strict::integer(
-                        value,
-                        STRUCT,
-                        "classification_daily_quota",
-                        "int32",
-                        i64::from(i32::MIN),
-                        i64::from(i32::MAX),
-                    )?);
-                }
-                None => return Err(strict::unknown(key)),
-            }
+            let Some(field) = match_field(key, &names) else {
+                return Err(strict::unknown(key));
+            };
+            let slot = names
+                .iter()
+                .position(|name| *name == field)
+                .expect("listed");
+            out[slot] = Some(strict::integer(
+                value,
+                STRUCT,
+                field,
+                "int32",
+                i64::from(i32::MIN),
+                i64::from(i32::MAX),
+            )?);
         }
         Ok(out)
     })()
     .map_err(malformed)?;
-    match quota {
-        Some(Some(n)) if n < 0 => Err(invalid("classification_daily_quota must be at least 0")
-            .detail("field", "classification_daily_quota")),
-        Some(quota) => Ok(Some(
-            quota.map(|n| i32::try_from(n).expect("range checked")),
-        )),
-        None => Ok(None),
+    let mut checked = [None; 3];
+    for (slot, ((name, low, high, message), field)) in
+        checked.iter_mut().zip(LIMITS.iter().zip(fields))
+    {
+        if let Some(Some(n)) = field
+            && !(*low..=*high).contains(&n)
+        {
+            return Err(invalid(*message).detail("field", *name));
+        }
+        *slot = field.map(|value| value.map(|n| i32::try_from(n).expect("range checked")));
     }
+    let [rpm, retention_days, classification_quota] = checked;
+    Ok(tenancy::TenantLimitsUpdate {
+        rpm,
+        retention_days,
+        classification_quota,
+    })
 }
 
 // ---- alerts ----
@@ -1780,21 +1837,54 @@ mod tests {
 
     #[test]
     fn limits_decoding_keeps_clears_and_bounds() {
-        assert_eq!(decode_limits(b"{}").unwrap(), None);
+        use tenancy::TenantLimitsUpdate;
+        let keep = TenantLimitsUpdate::default();
+        assert_eq!(decode_limits(b"{}").unwrap(), keep);
         assert_eq!(
             decode_limits(br#"{"classification_daily_quota":null}"#).unwrap(),
-            Some(None)
+            TenantLimitsUpdate {
+                classification_quota: Some(None),
+                ..keep
+            }
         );
         assert_eq!(
-            decode_limits(br#"{"classification_daily_quota":25}"#).unwrap(),
-            Some(Some(25))
+            decode_limits(
+                br#"{"rpm":5,"history_retention_days":null,"classification_daily_quota":25}"#
+            )
+            .unwrap(),
+            TenantLimitsUpdate {
+                rpm: Some(Some(5)),
+                retention_days: Some(None),
+                classification_quota: Some(Some(25)),
+            }
         );
+        // Each bound, inclusive at both ends.
+        for (body, ok) in [
+            (r#"{"rpm":1}"#, true),
+            (r#"{"rpm":10000}"#, true),
+            (r#"{"rpm":0}"#, false),
+            (r#"{"rpm":10001}"#, false),
+            (r#"{"history_retention_days":30}"#, true),
+            (r#"{"history_retention_days":3650}"#, true),
+            (r#"{"history_retention_days":29}"#, false),
+            (r#"{"history_retention_days":3651}"#, false),
+            (r#"{"classification_daily_quota":0}"#, true),
+            (r#"{"classification_daily_quota":-1}"#, false),
+        ] {
+            assert_eq!(decode_limits(body.as_bytes()).is_ok(), ok, "{body}");
+        }
         assert_eq!(
             decode_limits(br#"{"classification_daily_quota":-1}"#)
                 .unwrap_err()
                 .message,
             "classification_daily_quota must be at least 0"
         );
-        assert!(decode_limits(br#"{"rpm":5}"#).is_err());
+        assert_eq!(
+            decode_limits(br#"{"classification_daily_quota":-1,"rpm":0}"#)
+                .unwrap_err()
+                .message,
+            "rpm must be between 1 and 10000"
+        );
+        assert!(decode_limits(br#"{"burst":5}"#).is_err());
     }
 }

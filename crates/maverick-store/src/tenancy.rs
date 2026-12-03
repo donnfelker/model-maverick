@@ -210,6 +210,53 @@ pub async fn set_tenant_classification_quota<'e>(
     .await
 }
 
+/// A tenant's limit overrides (spec §13 D4, v1.1 §4.2). `None` means the config default
+/// applies: `ratelimit.rpm`, `history.retention_days`, or `classifier.daily_quota`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TenantLimits {
+    pub rpm_override: Option<i32>,
+    pub retention_days_override: Option<i32>,
+    pub classification_quota_override: Option<i32>,
+}
+
+/// What `PUT /internal/v1/tenants/{id}/limits` changes. For each field, `None` keeps the
+/// stored override and `Some(None)` clears it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TenantLimitsUpdate {
+    pub rpm: Option<Option<i32>>,
+    pub retention_days: Option<Option<i32>>,
+    pub classification_quota: Option<Option<i32>>,
+}
+
+/// Applies `update` to the tenant's overrides in one statement and returns all three.
+/// `updated_at` moves on every call, as with the classifier quota alone. Rust only.
+pub async fn set_tenant_limits<'e>(
+    db: impl PgExecutor<'e>,
+    id: &str,
+    update: &TenantLimitsUpdate,
+) -> sqlx::Result<TenantLimits> {
+    sqlx::query_as!(
+        TenantLimits,
+        "update tenants
+         set rpm_override = case when $2 then $3 else rpm_override end,
+             retention_days_override = case when $4 then $5 else retention_days_override end,
+             classification_quota_override =
+                 case when $6 then $7 else classification_quota_override end,
+             updated_at = now()
+         where id = $1
+         returning rpm_override, retention_days_override, classification_quota_override",
+        id,
+        update.rpm.is_some(),
+        update.rpm.flatten(),
+        update.retention_days.is_some(),
+        update.retention_days.flatten(),
+        update.classification_quota.is_some(),
+        update.classification_quota.flatten()
+    )
+    .fetch_one(db)
+    .await
+}
+
 // ---- api_keys.sql ----
 
 /// `CreateAPIKey`: status defaults to `active` and scope to `full`.
@@ -421,10 +468,13 @@ pub struct KeyAuth {
     pub key_scope: String,
     pub tenant_id: String,
     pub tenant_status: Option<String>,
+    /// The tenant's rate-limit override (v1.1 §4.2). `None`: `ratelimit.rpm`.
+    pub tenant_rpm_override: Option<i32>,
 }
 
 /// Public authentication's reads in one round trip (e3x): the key of `GetAPIKeyByHash`
-/// and the status of its tenant (`GetTenant`). `None` when no key has the hash.
+/// and the status of its tenant (`GetTenant`), with the tenant's rate-limit override.
+/// `None` when no key has the hash.
 pub async fn get_key_auth_by_hash<'e>(
     db: impl PgExecutor<'e>,
     key_hash: &[u8],
@@ -432,7 +482,8 @@ pub async fn get_key_auth_by_hash<'e>(
     sqlx::query_as!(
         KeyAuth,
         r#"select k.id as "key_id!", k.status as "key_status!", k.scope as "key_scope!",
-                  k.tenant_id as "tenant_id!", t.status as "tenant_status?"
+                  k.tenant_id as "tenant_id!", t.status as "tenant_status?",
+                  t.rpm_override as "tenant_rpm_override?"
            from api_keys k
            left join tenants t on t.id = k.tenant_id
            where k.key_hash = $1"#,

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select k.id as \"key_id!\", k.status as \"key_status!\", k.scope as \"key_scope!\",\n                  k.tenant_id as \"tenant_id!\", t.status as \"tenant_status?\"\n           from api_keys k\n           left join tenants t on t.id = k.tenant_id\n           where k.key_hash = $1",
+  "query": "select k.id as \"key_id!\", k.status as \"key_status!\", k.scope as \"key_scope!\",\n                  k.tenant_id as \"tenant_id!\", t.status as \"tenant_status?\",\n                  t.rpm_override as \"tenant_rpm_override?\"\n           from api_keys k\n           left join tenants t on t.id = k.tenant_id\n           where k.key_hash = $1",
   "describe": {
     "columns": [
       {
@@ -57,6 +57,17 @@
             "name": "status"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "tenant_rpm_override?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tenants",
+            "name": "rpm_override"
+          }
+        }
       }
     ],
     "parameters": {
@@ -69,8 +80,9 @@
       false,
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "0b105614c11afb1aafc72fe51a78affe369d7baa172bf44d9615a8cfe9e71a71"
+  "hash": "64f1ab84c8be59732ac5983ab06c88d6b37f9e06487b1b7822b82cb34c27f9e1"
 }

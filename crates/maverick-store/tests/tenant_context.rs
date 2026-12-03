@@ -176,6 +176,7 @@ async fn key_auth_matches_the_key_and_tenant_rows() {
             key_scope: "full".to_owned(),
             tenant_id: "ten_auth".to_owned(),
             tenant_status: Some("active".to_owned()),
+            tenant_rpm_override: None,
         }
     );
     // A read-scoped key reports its scope (spec v1.1 §4.1, D53).
@@ -200,6 +201,23 @@ async fn key_auth_matches_the_key_and_tenant_rows() {
         .expect("query")
         .expect("row");
     assert_eq!(revoked.key_status, "revoked");
+
+    // The tenant's rate-limit override comes with the key (spec v1.1 §4.2).
+    tenancy::set_tenant_limits(
+        &pool,
+        "ten_auth",
+        &tenancy::TenantLimitsUpdate {
+            rpm: Some(Some(42)),
+            ..tenancy::TenantLimitsUpdate::default()
+        },
+    )
+    .await
+    .expect("limits");
+    let limited = tenancy::get_key_auth_by_hash(&pool, b"hash-live")
+        .await
+        .expect("query")
+        .expect("row");
+    assert_eq!(limited.tenant_rpm_override, Some(42));
 
     tenancy::update_tenant(&pool, "ten_auth", "Auth", "suspended")
         .await

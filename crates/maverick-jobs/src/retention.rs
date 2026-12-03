@@ -35,7 +35,8 @@ pub struct AffinityPruneOutput {
     pub deleted_rows: u64,
 }
 
-/// The output of `history_prune`. `cutoff` is RFC 3339.
+/// The output of `history_prune`. `cutoff` is RFC 3339: the cutoff of every tenant
+/// without a retention override.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HistoryPruneOutput {
     pub cutoff: String,
@@ -121,7 +122,8 @@ pub async fn affinity_prune(
 
 /// Deletes the recommendations created before `now - retention_days` (calendar days),
 /// after their captures (each logged) and their outcomes, in that order. One
-/// transaction.
+/// transaction. A tenant with a retention override (v1.1 §4.2, bead y7zj.5.2) uses its
+/// own days instead of `retention_days`.
 pub async fn history_prune(
     pool: &PgPool,
     now: DateTime<Utc>,
@@ -133,18 +135,19 @@ pub async fn history_prune(
         .checked_sub_days(Days::new(u64::from(retention_days)))
         .unwrap_or(DateTime::<Utc>::MIN_UTC);
     let mut tx = pool.begin().await.map_err(err("beginning"))?;
-    let captures = capture::delete_captures_for_recommendations_before(&mut *tx, cutoff)
+    let captures = capture::delete_captures_past_retention(&mut *tx, now, cutoff)
         .await
         .map_err(err("deleting captures"))?;
     log_deletes(&mut tx, &captures, HISTORY_PRUNE_ACTOR)
         .await
         .map_err(err("logging capture deletes"))?;
-    let deleted_outcomes = decisions::delete_outcomes_for_recommendations_before(&mut *tx, cutoff)
+    let deleted_outcomes = decisions::delete_outcomes_past_retention(&mut *tx, now, cutoff)
         .await
         .map_err(err("deleting outcomes"))?;
-    let deleted_recommendations = decisions::delete_recommendations_before(&mut *tx, cutoff)
-        .await
-        .map_err(err("deleting recommendations"))?;
+    let deleted_recommendations =
+        decisions::delete_recommendations_past_retention(&mut *tx, now, cutoff)
+            .await
+            .map_err(err("deleting recommendations"))?;
     tx.commit().await.map_err(err("committing"))?;
     Ok(HistoryPruneOutput {
         cutoff: cutoff.to_rfc3339_opts(SecondsFormat::AutoSi, true),

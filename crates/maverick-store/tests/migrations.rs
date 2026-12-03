@@ -218,6 +218,9 @@ const ADDED: &[&str] = &[
      DESC, capability)",
     // 0017_batch_drift_night.sql (bead y7zj.3.7)
     "column batches.drift_night date null",
+    // 0018_tenant_limits.sql (spec v1.1 §4.2, D57)
+    "column tenants.rpm_override integer null",
+    "column tenants.retention_days_override integer null",
 ];
 
 /// Catalog entries that the additive migrations replace.

@@ -359,6 +359,7 @@ fn authenticated() -> StaticAuthBackend {
         tenant_id: "ten_contract".to_owned(),
         api_key_id: "key_contract".to_owned(),
         scope: maverick_api::KeyScope::Full,
+        rpm_override: None,
     })
 }
 
@@ -576,6 +577,7 @@ fn scoped(scope: KeyScope) -> StaticAuthBackend {
         tenant_id: "ten_contract".to_owned(),
         api_key_id: "key_contract".to_owned(),
         scope,
+        rpm_override: None,
     })
 }
 
@@ -1050,6 +1052,13 @@ const RUST: &[(&str, u16, &str, &str, &str)] = &[
         "invalid_request",
         "internal.rs",
         "limits_set_keep_and_clear_the_quota_override",
+    ),
+    (
+        "PUT /internal/v1/tenants/{id}/limits",
+        422,
+        "invalid_request",
+        "tenant_limits.rs",
+        "every_bad_limit_is_422_and_changes_nothing",
     ),
     (
         "PUT /internal/v1/tenants/{id}/pools",

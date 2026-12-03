@@ -124,6 +124,95 @@ async fn the_classification_quota_override_is_set_and_cleared() {
     db.close().await;
 }
 
+/// Spec v1.1 §4.2: one update sets, keeps, and clears each override on its own.
+#[tokio::test]
+async fn the_limit_overrides_are_set_kept_and_cleared_one_by_one() {
+    let Some(db) = maverick_testdb::database(&SCHEMA).await else {
+        return;
+    };
+    let pool = db.pool().await;
+    let created = tenant(&pool, "ten_1").await;
+    let limits = |rpm, retention_days, classification_quota| tenancy::TenantLimitsUpdate {
+        rpm,
+        retention_days,
+        classification_quota,
+    };
+    let none = tenancy::TenantLimits {
+        rpm_override: None,
+        retention_days_override: None,
+        classification_quota_override: None,
+    };
+    // An empty update keeps every override, and still moves updated_at.
+    assert_eq!(
+        tenancy::set_tenant_limits(&pool, "ten_1", &limits(None, None, None))
+            .await
+            .expect("keep"),
+        none
+    );
+    assert!(
+        tenancy::get_tenant(&pool, "ten_1")
+            .await
+            .expect("tenant")
+            .updated_at
+            >= created.updated_at
+    );
+    let all = tenancy::set_tenant_limits(
+        &pool,
+        "ten_1",
+        &limits(Some(Some(120)), Some(Some(30)), Some(Some(0))),
+    )
+    .await
+    .expect("set");
+    assert_eq!(
+        all,
+        tenancy::TenantLimits {
+            rpm_override: Some(120),
+            retention_days_override: Some(30),
+            classification_quota_override: Some(0),
+        }
+    );
+    // Clearing one leaves the other two.
+    let cleared = tenancy::set_tenant_limits(&pool, "ten_1", &limits(None, Some(None), None))
+        .await
+        .expect("clear retention");
+    assert_eq!(
+        cleared,
+        tenancy::TenantLimits {
+            retention_days_override: None,
+            ..all
+        }
+    );
+    // The quota override is the one get_tenant and the D4 setter see.
+    assert_eq!(
+        tenancy::get_tenant(&pool, "ten_1")
+            .await
+            .expect("tenant")
+            .classification_quota_override,
+        Some(0)
+    );
+    let cleared = tenancy::set_tenant_limits(
+        &pool,
+        "ten_1",
+        &limits(Some(None), Some(Some(3650)), Some(None)),
+    )
+    .await
+    .expect("clear two, set one");
+    assert_eq!(
+        cleared,
+        tenancy::TenantLimits {
+            retention_days_override: Some(3650),
+            ..none
+        }
+    );
+    assert!(is_not_found(
+        &tenancy::set_tenant_limits(&pool, "ten_missing", &limits(Some(Some(1)), None, None))
+            .await
+            .unwrap_err()
+    ));
+    pool.close().await;
+    db.close().await;
+}
+
 #[tokio::test]
 async fn api_keys_are_created_listed_revoked_and_found_by_hash() {
     let Some(db) = maverick_testdb::database(&SCHEMA).await else {

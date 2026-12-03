@@ -116,6 +116,7 @@ impl Env {
                 tenant_id: TENANT.to_owned(),
                 api_key_id: key.to_owned(),
                 scope: maverick_api::KeyScope::Full,
+                rpm_override: None,
             })),
             keys::parse_internal_tokens("ops:alpha").unwrap(),
             RateLimiter::new(10_000),
