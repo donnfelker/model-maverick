@@ -38,6 +38,18 @@ All tests run through the tiers in `scripts/ci.sh`. CI (`.github/workflows/ci.ym
 
 CI never calls a real provider. Every test uses the deterministic fake provider (`maverick-providers`), and the harnesses (`maverick-acceptance`, `maverick-e2e`, `sdk-conformance`) drive recording fakes or mock servers. Store and job tests use one testcontainers Postgres per test binary (`maverick-testdb`), with an isolated database per test. CI compiles with `SQLX_OFFLINE=true` against the query cache that `scripts/sqlx-prepare.sh` writes, so it needs no database to build.
 
+### Making drift happen: the fake provider's night schedule
+
+The fake gives the same answer to the same request every night, so on its own no test can show a night-over-night change. The opt-in per-night schedule (`maverick_providers::fake::schedule`, bead y7zj.3.2) changes one model's answers on chosen nights:
+
+- `fail_fraction` replaces the output with `fail_output` (default empty) for that share of prompts, so graders fail them and quality and pass rate drop. The prompts are chosen by a SHA-256 of the model and the prompt hash, so the same prompts fail every time, and a larger fraction fails a superset of a smaller one.
+- `add_latency_ms` adds to the fixture's latency, which moves the latency aggregates.
+- `token_factor` multiplies the reported token counts (rounded half away from zero), which moves cost.
+
+A request carries no night, so the fake reads the current night from a shared `FakeNight` handle. A Rust test builds the schedule with `FakeSchedule::from_overrides`, passes it to `FakeProvider::with_schedule`, and calls `FakeNight::set` before each night. Over HTTP, `FakeProviderServer::night()` (`maverick-e2e`) returns the handle, so the engine processes keep the same base URL. `maverick demo-run` reads a schedule file from `MAVERICK_FAKE_SCHEDULE` and the night (`YYYY-MM-DD`) from `MAVERICK_FAKE_NIGHT`. The file is `{"overrides": [{"model": ..., "nights": ["YYYY-MM-DD"], ...}]}`, and unknown fields are errors.
+
+With no schedule, no night set, or no entry for the model and night, every answer is exactly the fixture's, so the fake-provider parity fixtures are unaffected. A scripted error fixture still fails; only the added latency applies to it. `crates/maverick-providers/tests/fake_schedule.rs` and `crates/e2e/tests/fake_provider.rs` test it.
+
 ## The acceptance suites and harnesses
 
 - **Privacy acceptance (`maverick-acceptance`, bead 9.2).** It runs the real engine and the real proxy (hosted mode) on real Postgres. Every provider is a recording fake, and a mock OTLP collector keeps every export. `tests/canary.rs` puts a canary in each prompt, in the other body fields the caller controls, and in each provider credential, across a prompt-form recommend, the proxy's chat and messages surfaces, and an MCP `recommend_model` call. It then checks that no canary reaches a log line, a span field, an exported span, an exported log record, or a metric label. `tests/privacy.rs` covers the other privacy tests of spec §15, including zero retention end to end and the telemetry opt-out. Both run in the fast tier.

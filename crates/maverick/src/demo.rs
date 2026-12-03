@@ -5,7 +5,9 @@
 //! context (SIGINT or SIGTERM cancels the batch):
 //!
 //! 1. execute the seed file as one multi-statement exec;
-//! 2. build the fake provider from the fixture dir and register it for all four providers;
+//! 2. build the fake provider from the fixture dir (with the per-night schedule when
+//!    `MAVERICK_FAKE_SCHEDULE` names one, on the night in `MAVERICK_FAKE_NIGHT`) and
+//!    register it for all four providers;
 //! 3. read the active tasks and the runnable columns (none of either is an error that
 //!    names the seed file);
 //! 4. run one batch with the configured repeats, timeout, and provider limits, under the
@@ -65,7 +67,7 @@ pub(crate) fn run(
                 signalled().await;
                 on_signal.cancel();
             });
-            let result = demo(&config, seed, fixtures, &cancel).await;
+            let result = demo(&config, seed, fixtures, lookup, &cancel).await;
             watcher.abort();
             match result {
                 Ok(report) => {
@@ -103,6 +105,7 @@ async fn demo(
     config: &Config,
     seed: &str,
     fixtures: &str,
+    lookup: &dyn Fn(&str) -> Option<String>,
     cancel: &Cancellation,
 ) -> Result<String, String> {
     let pool = PgPoolOptions::new()
@@ -117,8 +120,12 @@ async fn demo(
         .await
         .map_err(|error| format!("executing seed fixture {seed}: {error}"))?;
 
-    let fake: Arc<dyn ProviderClient> =
-        Arc::new(FakeProvider::from_dir(fixtures).map_err(|error| error.to_string())?);
+    // `MAVERICK_FAKE_SCHEDULE` and `MAVERICK_FAKE_NIGHT` opt in to the per-night schedule.
+    let fake: Arc<dyn ProviderClient> = Arc::new(
+        FakeProvider::from_dir(fixtures)
+            .and_then(|fake| fake.with_schedule_from(lookup))
+            .map_err(|error| error.to_string())?,
+    );
     let clients = PROVIDERS.iter().fold(Clients::new(), |clients, provider| {
         clients.with(provider, Arc::clone(&fake))
     });

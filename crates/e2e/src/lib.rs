@@ -21,6 +21,10 @@
 //!
 //! Every request is recorded ([`Served`]) with its prompt hash, never its prompt text.
 //!
+//! A fake built with a per-night schedule ([`FakeProvider::with_schedule`]) keeps it over
+//! HTTP. The test sets the current night with [`FakeProviderServer::night`] between nights,
+//! while the engine processes keep the same base URL.
+//!
 //! [`process`] runs the real binaries as OS processes, and [`harness`] holds the step
 //! logging and HTTP helpers, for `tests/full_stack.rs` and `tests/latency.rs`.
 
@@ -34,6 +38,7 @@ use axum::body::Bytes;
 use axum::extract::Request;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use maverick_providers::fake::schedule::FakeNight;
 use maverick_providers::fake::{FakeProvider, hash_prompt};
 use maverick_providers::{CompletionRequest, ProviderClient, ProviderErrorKind};
 use serde_json::{Map, Value, json};
@@ -72,6 +77,7 @@ pub struct Served {
 pub struct FakeProviderServer {
     url: String,
     served: Arc<Mutex<Vec<Served>>>,
+    night: FakeNight,
     task: JoinHandle<()>,
 }
 
@@ -84,6 +90,7 @@ impl FakeProviderServer {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let url = format!("http://{}", listener.local_addr()?);
         let served: Arc<Mutex<Vec<Served>>> = Arc::default();
+        let night = fake.night();
         let state = Arc::new((fake, Arc::clone(&served)));
         let app = Router::new().fallback(move |request: Request| {
             let state = Arc::clone(&state);
@@ -92,7 +99,18 @@ impl FakeProviderServer {
         let task = tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
         });
-        Ok(Self { url, served, task })
+        Ok(Self {
+            url,
+            served,
+            night,
+            task,
+        })
+    }
+
+    /// The fake's current-night handle: set it to switch the scheduled overrides on.
+    #[must_use]
+    pub fn night(&self) -> &FakeNight {
+        &self.night
     }
 
     /// The base URL, `http://127.0.0.1:<port>`, with no trailing slash.

@@ -156,6 +156,58 @@ async fn demo_run_migrates_seeds_runs_one_batch_and_prints_the_runs() {
     assert_eq!(runs, 4);
 }
 
+/// Bead y7zj.3.2: `MAVERICK_FAKE_SCHEDULE` and `MAVERICK_FAKE_NIGHT` reach the fake.
+#[tokio::test]
+async fn demo_run_applies_the_fake_schedule_on_its_night() {
+    let Some(db) = database(&Schema::empty()).await else {
+        return;
+    };
+    let schedule = std::env::temp_dir().join(format!(
+        "maverick-demo-{}-schedule.json",
+        std::process::id()
+    ));
+    std::fs::write(
+        &schedule,
+        r#"{"overrides": [{"model": "claude-opus-4-8", "nights": ["2026-11-02"],
+            "token_factor": 2.0}]}"#,
+    )
+    .expect("write schedule");
+    let args = ["demo-run", "--seed", SEED, "--fake-fixtures", FIXTURES];
+    let mut scheduled = env(&db);
+    scheduled.push((
+        "MAVERICK_FAKE_SCHEDULE".to_owned(),
+        schedule.display().to_string(),
+    ));
+    scheduled.push(("MAVERICK_FAKE_NIGHT".to_owned(), "2026-11-02".to_owned()));
+    let (code, out, err) = cli(&args, scheduled.clone()).await;
+    assert_eq!(code, 0, "stdout: {out}\nstderr: {err}");
+    let rows: Vec<&str> = out
+        .lines()
+        .filter(|line| line.starts_with("run_"))
+        .collect();
+    assert_eq!(rows.len(), 2, "{out}");
+    for row in rows {
+        // Twice the fixture's tokens: 240 in and 36 out, so 240 × $3 + 36 × $15 per
+        // million tokens.
+        let cells: Vec<&str> = row.split_whitespace().collect();
+        assert_eq!(&cells[3..], ["240", "36", "0.001260"], "{row}");
+    }
+
+    // A night that is not YYYY-MM-DD fails the run.
+    let mut bad = scheduled;
+    bad.retain(|(key, _)| key != "MAVERICK_FAKE_NIGHT");
+    bad.push(("MAVERICK_FAKE_NIGHT".to_owned(), "tomorrow".to_owned()));
+    let (code, out, _) = cli(&args, bad).await;
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        failure(&out).starts_with(
+            "fake schedule: MAVERICK_FAKE_NIGHT \"tomorrow\" is not a YYYY-MM-DD date: "
+        ),
+        "{out}"
+    );
+    std::fs::remove_file(&schedule).expect("cleanup");
+}
+
 #[tokio::test]
 async fn a_seed_without_active_tasks_fails() {
     let Some(db) = database(&Schema::empty()).await else {

@@ -2,11 +2,14 @@
 //! each client, pointed at the server by its base URL alone, gets the scripted output and
 //! token counts back, a forced Anthropic tool gets the output as its input, scripted errors
 //! arrive as the provider's own classes, and a missing fixture fails fast and is recorded.
+//! A per-night schedule (bead y7zj.3.2) reaches the clients over HTTP when the test sets
+//! the night.
 
 use std::time::Duration;
 
 use maverick_e2e::{FakeProviderServer, Served, Wire};
 use maverick_providers::anthropic::AnthropicClient;
+use maverick_providers::fake::schedule::{FakeSchedule, OverrideSpec};
 use maverick_providers::fake::{FakeProvider, FixtureSpec, hash_prompt};
 use maverick_providers::google::GoogleClient;
 use maverick_providers::openai::OpenAiClient;
@@ -230,4 +233,51 @@ async fn a_missing_fixture_is_a_recorded_miss() {
         error.to_string().contains("no fixture for model"),
         "the fake's message reaches the caller: {error}"
     );
+}
+
+#[tokio::test]
+async fn a_scheduled_night_reaches_the_clients_over_http() {
+    let drifted = chrono::NaiveDate::from_ymd_opt(2026, 11, 2).expect("date");
+    let fake = FakeProvider::from_fixtures(&[
+        fixture("gpt-e2e", "openai prompt", "from openai", ""),
+        fixture("claude-e2e", "anthropic prompt", "from anthropic", ""),
+    ])
+    .expect("fake")
+    .with_schedule(
+        FakeSchedule::from_overrides(&[OverrideSpec {
+            fail_fraction: 1.0,
+            fail_output: "drifted".to_owned(),
+            token_factor: 2.0,
+            ..OverrideSpec::new("gpt-e2e", [drifted])
+        }])
+        .expect("schedule"),
+    );
+    let server = FakeProviderServer::start(fake).await.expect("server");
+    let [(_, anthropic), (_, openai), _, _] = clients(server.url());
+    let (anthropic, openai) = (anthropic.as_ref(), openai.as_ref());
+
+    let baseline = ("from openai".to_owned(), 11, 7);
+    assert_eq!(ask(openai, "gpt-e2e", "openai prompt").await, baseline);
+    server.night().set(drifted);
+    assert_eq!(
+        ask(openai, "gpt-e2e", "openai prompt").await,
+        ("drifted".to_owned(), 22, 14),
+        "the scheduled model on its night"
+    );
+    assert_eq!(
+        ask(anthropic, "claude-e2e", "anthropic prompt").await,
+        ("from anthropic".to_owned(), 11, 7),
+        "another model is unchanged"
+    );
+    server.night().set(drifted.succ_opt().expect("next day"));
+    assert_eq!(ask(openai, "gpt-e2e", "openai prompt").await, baseline);
+}
+
+/// One completion's text and token counts.
+async fn ask(client: &dyn ProviderClient, model: &str, prompt: &str) -> (String, usize, usize) {
+    let response = client
+        .complete(request(model, prompt))
+        .await
+        .expect("answer");
+    (response.text, response.tokens_in, response.tokens_out)
 }

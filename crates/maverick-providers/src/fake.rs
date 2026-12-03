@@ -5,6 +5,12 @@
 //! `settings` are ignored. It never retries. Because the Rust [`ProviderClient`] trait carries
 //! no cancellation context, the caller enforces any deadline (for example with
 //! `tokio::time::timeout`); a fixture's `latency_ms` is an ordinary `tokio` sleep.
+//!
+//! An opt-in per-night [`schedule`] can change one model's answers on chosen nights, so
+//! tests can produce drift. With no schedule, or no current night, every answer is exactly
+//! the fixture's.
+
+pub mod schedule;
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -15,6 +21,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+use self::schedule::{FakeNight, FakeSchedule, NIGHT_ENV, SCHEDULE_ENV, parse_night};
 use crate::models::{ListedModel, ModelListFuture, ModelLister};
 use crate::{
     CompletionRequest, CompletionResponse, DeadlineExceeded, ProviderClient, ProviderError,
@@ -175,10 +182,12 @@ impl ModelLister for FakeModelLister {
     }
 }
 
-/// A deterministic provider backed by fixtures.
+/// A deterministic provider backed by fixtures, with an optional per-night schedule.
 #[derive(Debug, Default)]
 pub struct FakeProvider {
     fixtures: HashMap<String, Fixture>,
+    schedule: FakeSchedule,
+    night: FakeNight,
 }
 
 impl FakeProvider {
@@ -282,6 +291,35 @@ impl FakeProvider {
         Ok(provider)
     }
 
+    /// Use `schedule` for the overrides by model and night (it replaces any earlier one).
+    #[must_use]
+    pub fn with_schedule(mut self, schedule: FakeSchedule) -> Self {
+        self.schedule = schedule;
+        self
+    }
+
+    /// Apply [`SCHEDULE_ENV`] (a schedule file) and [`NIGHT_ENV`] (the current night), read
+    /// through `lookup`, when they are set and not empty. `demo-run` passes its environment.
+    pub fn with_schedule_from(
+        mut self,
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Result<Self, FakeError> {
+        if let Some(path) = lookup(SCHEDULE_ENV).filter(|path| !path.is_empty()) {
+            self.schedule = FakeSchedule::from_file(path)?;
+        }
+        if let Some(night) = lookup(NIGHT_ENV).filter(|night| !night.is_empty()) {
+            self.night.set(parse_night(&night)?);
+        }
+        Ok(self)
+    }
+
+    /// The handle to the current night. Clones share it, so a test keeps one and moves the
+    /// provider into the engine.
+    #[must_use]
+    pub fn night(&self) -> FakeNight {
+        self.night.clone()
+    }
+
     /// The number of loaded fixtures.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -314,17 +352,28 @@ impl ProviderClient for FakeProvider {
                     ),
                 );
             };
-            if !fixture.latency.is_zero() {
-                tokio::time::sleep(fixture.latency).await;
+            let scheduled = self
+                .night
+                .get()
+                .and_then(|night| self.schedule.lookup(&request.model, night));
+            let latency = scheduled.map_or(fixture.latency, |entry| {
+                fixture.latency + entry.add_latency()
+            });
+            if !latency.is_zero() {
+                tokio::time::sleep(latency).await;
             }
             if let Some(kind) = fixture.error {
                 return Err(scripted_error(kind));
             }
-            Ok(CompletionResponse {
+            let mut response = CompletionResponse {
                 text: fixture.output.clone(),
                 tokens_in: fixture.tokens_in,
                 tokens_out: fixture.tokens_out,
-            })
+            };
+            if let Some(entry) = scheduled {
+                entry.apply(&request.model, &hash, &mut response);
+            }
+            Ok(response)
         })
     }
 }
