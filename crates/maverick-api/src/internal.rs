@@ -33,6 +33,7 @@ use crate::config::{self, ConfigFailure, Resource};
 
 pub(crate) mod batches;
 pub(crate) mod refresh;
+mod tenant_list;
 use crate::strict::{self, invalid, malformed, required_field};
 use crate::{
     ApiError, ApiState, ErrorCode, InternalActor, audit, classifier_evidence, escape_go_json,
@@ -378,12 +379,17 @@ fn decode_issue_key(body: &[u8]) -> Result<(String, KeyScope), ApiError> {
     }
 }
 
-/// `POST /internal/v1/tenants` (§7.1).
+/// `POST /internal/v1/tenants` (§7.1), and `GET /internal/v1/tenants`, the tenant list
+/// (v1.1 §4.3), which also works on a replica.
 pub(crate) async fn tenants(
     State(api): State<ApiState>,
     Extension(actor): Extension<InternalActor>,
     request: Request,
 ) -> Response<Body> {
+    if request.method() == Method::GET {
+        let query = request.uri().query().unwrap_or("");
+        return respond("tenant list", tenant_list::list(&api, query).await);
+    }
     if request.method() != Method::POST {
         return not_found();
     }

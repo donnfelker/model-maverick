@@ -217,6 +217,7 @@ const ENDPOINTS: &[Endpoint] = &[
         "/internal/v1/tenants",
         r#"{"name":"contract"}"#,
     ),
+    internal("GET", "/internal/v1/tenants", "/internal/v1/tenants", ""),
     internal(
         "GET",
         "/internal/v1/tenants/{id}",
@@ -918,6 +919,8 @@ const REQUIRED: &[(&str, u16, &str)] = &[
     ("GET /internal/v1/batches/{id}", 404, "not_found"),
     ("GET /v1/history/drift", 422, "invalid_request"),
     ("GET /v1/history/drift/rank-changes", 422, "invalid_request"),
+    // The tenant list (v1.1 §4.3, bead model-maverick-y7zj.5.3).
+    ("GET /internal/v1/tenants", 422, "invalid_request"),
 ];
 
 /// Pairs the recording does not hold, each with its Rust test.
@@ -1103,6 +1106,13 @@ const RUST: &[(&str, u16, &str, &str, &str)] = &[
         "not_found",
         "batches_api.rs",
         "an_unknown_id_or_another_job_kind_is_404",
+    ),
+    (
+        "GET /internal/v1/tenants",
+        422,
+        "invalid_request",
+        "tenant_list.rs",
+        "every_bad_parameter_is_422_invalid_request",
     ),
     (
         "GET /v1/history/drift",

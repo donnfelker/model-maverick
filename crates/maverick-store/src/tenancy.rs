@@ -123,6 +123,39 @@ pub async fn list_tenants<'e>(db: impl PgExecutor<'e>) -> sqlx::Result<Vec<Tenan
     .await
 }
 
+/// One `GET /internal/v1/tenants` entry (v1.1 §4.3): the summary columns only. The
+/// prompt-HMAC key is never read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TenantListing {
+    pub id: String,
+    pub name: String,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// One page of `GET /internal/v1/tenants`: at most `page_limit` tenants with an id after
+/// `after`, in id order. An empty `status` is every status.
+pub async fn list_tenant_page<'e>(
+    db: impl PgExecutor<'e>,
+    status: &str,
+    after: Option<&str>,
+    page_limit: i32,
+) -> sqlx::Result<Vec<TenantListing>> {
+    sqlx::query_as!(
+        TenantListing,
+        "select id, name, status, created_at
+         from tenants
+         where ($1 = '' or status = $1) and ($2::text is null or id > $2)
+         order by id
+         limit $3",
+        status,
+        after,
+        i64::from(page_limit)
+    )
+    .fetch_all(db)
+    .await
+}
+
 /// `UpdateTenant`: sets name and status, and `updated_at = now()`.
 pub async fn update_tenant<'e>(
     db: impl PgExecutor<'e>,

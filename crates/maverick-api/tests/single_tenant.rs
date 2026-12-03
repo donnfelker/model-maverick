@@ -257,8 +257,20 @@ async fn replica_refuses_tenant_administration() {
             "{method} {path}"
         );
     }
-    let (status, body) = ops(&replica, "GET", "/internal/v1/tenants", "").await;
+    // A wrong method is still the plain 404. The tenant list (v1.1 §4.3) works on a
+    // replica and has its one tenant.
+    let (status, body) = ops(&replica, "DELETE", "/internal/v1/tenants", "").await;
     assert_eq!(status, 404, "{body}");
+    let (status, body) = ops(&replica, "GET", "/internal/v1/tenants", "").await;
+    assert_eq!(status, 200, "{body}");
+    let listed: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        listed["tenants"].as_array().map(Vec::len),
+        Some(1),
+        "{body}"
+    );
+    assert_eq!(listed["tenants"][0]["id"], tenant.as_str());
+    assert_eq!(listed["tenants"][0]["status"], "active");
     let tenants = tenancy::list_tenants(&pool).await.unwrap();
     assert_eq!(tenants.len(), 1);
     assert_eq!(tenants[0].status, "active");

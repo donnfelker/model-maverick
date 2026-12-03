@@ -225,7 +225,7 @@ impl ListParams {
 }
 
 /// `limit`: a decimal int32 in 1..=200, default 50.
-fn parse_limit(raw: Option<&str>) -> Result<i32, ApiError> {
+pub(super) fn parse_limit(raw: Option<&str>) -> Result<i32, ApiError> {
     let Some(raw) = raw else {
         return Ok(DEFAULT_LIMIT);
     };
@@ -243,7 +243,7 @@ fn invalid_param(param: &str, raw: &str, want: &str) -> ApiError {
 }
 
 /// `<field> "<value>" is not one of [a b]`, details `{"field","value"}`.
-fn not_one_of(field: &str, value: &str, allowed: &[&str]) -> ApiError {
+pub(super) fn not_one_of(field: &str, value: &str, allowed: &[&str]) -> ApiError {
     invalid(format!(
         "{field} {} is not one of [{}]",
         quote(value),
@@ -253,7 +253,7 @@ fn not_one_of(field: &str, value: &str, allowed: &[&str]) -> ApiError {
     .detail("value", value)
 }
 
-fn bad_cursor() -> ApiError {
+pub(super) fn bad_cursor() -> ApiError {
     invalid(INVALID_CURSOR).detail("parameter", INVALID_CURSOR_PARAMETER)
 }
 

@@ -1163,11 +1163,12 @@ through the column PUT on a replica is stored as local (`"source": "local"`),
 whatever `source` the request sent, and bundle imports never overwrite it. On an
 origin the snapshot is stored as sent.
 
-All 19 routes:
+All 20 routes:
 
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/internal/v1/tenants` | Create a tenant |
+| GET | `/internal/v1/tenants` | List tenants, summary only (v1.1 §4.3) |
 | GET | `/internal/v1/tenants/{id}` | Tenant and config summary |
 | POST | `/internal/v1/tenants/{id}/suspend` | Suspend a tenant |
 | POST | `/internal/v1/tenants/{id}/activate` | Reactivate a tenant |
@@ -1214,6 +1215,38 @@ return the same summary. Each API key appears as `{id, name, last4, status,
 created_at, revoked_at, scope}`, never the raw key. Suspension takes effect on the
 next request: the tenant's keys answer `403 tenant_suspended` on the public
 listener. The suspend and activate POSTs read no body.
+
+### GET /internal/v1/tenants
+
+The tenant list (v1.1 spec §4.3), for the web app's daily reconciliation.
+`GET /internal/v1/tenants?status=&limit=&cursor=` lists every tenant in id
+order. Ids are `ten_<ulid>`, so this is creation order, and a tenant created
+during a walk shows up on a later page. Each entry is the summary's `tenant`
+member without `updated_at`: `{id, name, status, created_at}`. Pools, weights,
+constraints, and keys are only on `GET /internal/v1/tenants/{id}`. A replica
+lists its one tenant.
+
+It follows the [Pagination contract](#pagination-contract): `limit` is 1 to
+200 (default 50), and a cursor from another endpoint is refused. `status` is
+`active` or `suspended`. There is no `since`. The checks run in this order: an
+unknown parameter, `limit`, `status`, then `cursor`. Each failure is
+`422 invalid_request`, for example:
+
+```json
+{"error":{"code":"invalid_request","message":"status \"deleted\" is not one of [active suspended]","details":{"field":"status","value":"deleted"}}}
+```
+
+```json
+{
+  "tenants": [
+    { "id": "ten_01KB...", "name": "tenant-one", "status": "active",
+      "created_at": "2026-12-01T09:00:00Z" },
+    { "id": "ten_01KC...", "name": "tenant-two", "status": "suspended",
+      "created_at": "2026-12-02T10:30:00Z" }
+  ],
+  "next_cursor": "djF8dGVufHRlbl8wMUtD..."
+}
+```
 
 ### POST /internal/v1/tenants/{id}/api-keys
 

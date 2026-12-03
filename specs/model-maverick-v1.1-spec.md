@@ -264,6 +264,8 @@ Seam endpoint `PUT /internal/v1/tenants/{id}/limits`, which exists from v1 for t
 
 New seam endpoint: `GET /internal/v1/tenants?limit=&cursor=` — paginated like v1 §9.6, returning id, name, status, created_at. Exists for reconciliation (§3.4); intentionally summary-only.
 
+`status=` (`active` or `suspended`) narrows the list. Tenants come in id order (`ten_<ulid>`, so creation order). A bad parameter is `422 invalid_request`. (added 2026-12-03, bead y7zj.5.3)
+
 ### 4.4 Acting-party audit
 
 Seam requests MAY carry `X-Maverick-Acting-Party: <opaque string ≤ 200 chars>` (Rails sends `user_<id>@acct_<id>`, prefixed public ids). The value is recorded verbatim in the provisioning audit log line (`acting_party=...`) beside the token label. No validation beyond length — it is attribution, not authentication. End-to-end accountability: engine audit line → acting party → Rails session log.
@@ -667,7 +669,7 @@ New or changed only; everything else is v1 Appendix A verbatim.
 | POST | ~~`/v1/outcomes`~~ → `/v1/telemetry` (internal producer) | key | — | Removed (G13); outcome rows now come from the automatic telemetry producer, not caller reports | 7 |
 | POST | `/v1/recommend` | key (full) | 200 | + `outcome_blended` field; 403 insufficient_scope on read keys | 7.2, 4.1 |
 | all `/v1` writes + recommend | — | key | — | 403 insufficient_scope on read keys | 4.1 |
-| GET | `/internal/v1/tenants` | internal | 200 | — | 4.3 |
+| GET | `/internal/v1/tenants` | internal | 200 | 422 invalid_request | 4.3 |
 | PUT | `/internal/v1/tenants/{id}/limits` | internal | 200 | 422 invalid_request; exists from v1 (classification quota), gains `rpm` and `history_retention_days` | 4.2 |
 | PUT | `/internal/v1/tenants/{id}/webhooks` | internal | 200 | 422 invalid_request | 4.5 |
 | POST | `/internal/v1/tenants/{id}/api-keys` | internal | 201 | accepts `scope` | 4.1 |

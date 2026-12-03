@@ -46,9 +46,10 @@ const PUBLIC: [(&str, &str); 24] = [
 ];
 
 /// Every internal route (spec §13), health detail, and a path no route serves.
-const INTERNAL: [(&str, &str); 22] = [
+const INTERNAL: [(&str, &str); 23] = [
     ("GET", "/health/detail"),
     ("POST", "/internal/v1/tenants"),
+    ("GET", "/internal/v1/tenants"),
     ("GET", "/internal/v1/tenants/ten_1"),
     ("POST", "/internal/v1/tenants/ten_1/suspend"),
     ("POST", "/internal/v1/tenants/ten_1/activate"),
