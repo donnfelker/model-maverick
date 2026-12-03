@@ -46,6 +46,12 @@ delivery must never take a request or a job down with it.
   pooling the column; the parse-failure watch requires both an absolute
   rate and a multiple of the column's own trailing baseline. Alerts page
   for meaning, not motion.
+- **A summary of each night.** Each benchmark batch also writes one info
+  `nightly_summary` alert once its chain has finished, or at once when the spend
+  guard skipped it or it had nothing to run. It lists the runs, the spend against the
+  cap, the regressions, the top drift deltas, and the leader changes. Set
+  `MAVERICK_NIGHTLY_SUMMARY=off` to stop it
+  ([Operations: nightly summary](../operations.md#nightly-summary)).
 - **Tenant-facing webhooks are deliberately v1.1** — v1's delivery targets
   the operator; the Rails product shell owns tenant notification.
 

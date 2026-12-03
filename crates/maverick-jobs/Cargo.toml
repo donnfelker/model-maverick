@@ -41,6 +41,8 @@ maverick-bundle = { workspace = true, features = ["test-keys"] }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 maverick-testdb = { workspace = true }
 parity-support = { path = "../parity-support" }
+# The nightly summary's rendered message (bead y7zj.2.5).
+insta = { workspace = true }
 # Log capture with the secret-leak guard for the corpus gates (G7).
 test-support = { path = "../test-support" }
 # Builds sample strings from grader regexes for the corpus gates' autofail traps.

@@ -22,7 +22,8 @@ pub use webhook::{
 };
 
 /// The alert kinds (closed set; reference Part 3 §4.1, plus Rust `retention_expiring`, the
-/// D51 discovery kinds, the D49 `matrix_stale`, and the batch watchdog's two kinds).
+/// D51 discovery kinds, the D49 `matrix_stale`, the batch watchdog's two kinds, and
+/// `nightly_summary`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AlertKind {
@@ -48,6 +49,9 @@ pub enum AlertKind {
     /// Bead y7zj.2.4: a completed batch's follow-up chain has not reached the drift
     /// report by its scheduled time plus the grace (warning). Operator only.
     ChainIncomplete,
+    /// Bead y7zj.2.5: what one benchmark batch did, once its chain finished or it was
+    /// skipped (info). Operator only.
+    NightlySummary,
 }
 
 impl AlertKind {
@@ -67,6 +71,7 @@ impl AlertKind {
             Self::MatrixStale => "matrix_stale",
             Self::NightlyMissed => "nightly_missed",
             Self::ChainIncomplete => "chain_incomplete",
+            Self::NightlySummary => "nightly_summary",
         }
     }
 }

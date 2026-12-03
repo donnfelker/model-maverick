@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select count(*) as \"total!\",\n                  count(*) filter (where severity = 'critical') as \"critical!\"\n           from alerts\n           where kind = $1 and subject ->> 'batch_id' = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "critical!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "194970a867e6ec101baaae0e1660aae955b8eb06db57ca0505f75476ccf6ba43"
+}

@@ -1,0 +1,9 @@
+---
+source: crates/maverick-jobs/tests/nightly_summary.rs
+expression: "stored[0].message"
+---
+weekly_sweep 2030-W18: batch bat_week skipped (spend_refusal), attempt 1
+runs: 0 ok, 0 failed, 0 timed out, 0 parse failures
+cells: 12 planned, 0 skipped
+spend: $0 actual, $612.5 projected, cap $500, judge $0
+no chain ran: the batch was skipped

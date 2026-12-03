@@ -62,6 +62,8 @@ the worker process's local clock, so the worker runs with `TZ` unset or `TZ=UTC`
 
 The chained kinds (`aggregate_rebuild`, `regression_scan`, `calibration_score`, `drift_report`, `matrix_export`) have no cron. A preceding job enqueues them. On a replica, `matrix_pull` and `maverick matrix import` enqueue `drift_report` after an import. Because `graphile_worker` keeps a crontab payload fixed, each scheduled kind gets a small trigger task that, on firing, reads the scheduled time and enqueues the real job for that window under the kind's job key.
 
+After a benchmark batch's `regression_scan` and `drift_report` have both finished, the last of the two writes the batch's info `nightly_summary` alert. The batch job writes it for a batch that the spend guard skipped or that had nothing to run. `MAVERICK_NIGHTLY_SUMMARY=off` turns it off.
+
 ## The batches lease
 
 The nightly and weekly batches are long, and more than one worker can pick up the same window, so the engine coordinates them with a lease. The `batches` row keyed by (kind, batch window) is the lease. This is new in the Rust port; the Go engine used River unique jobs.

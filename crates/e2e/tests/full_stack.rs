@@ -407,6 +407,14 @@ async fn the_whole_stack_runs_as_one_system() {
     steps.note(format!("runs {runs}, aggregates at {NIGHT}: {aggregates}"));
     assert!(runs > 0 && aggregates > 0);
     assert!(fake.misses().is_empty(), "every batch call had a fixture");
+    // Bead y7zj.2.5: `serve` writes the night's one info summary when the chain finishes.
+    let summaries = count(
+        &pool,
+        "select count(*) from alerts where kind = 'nightly_summary' and severity = 'info'",
+    )
+    .await;
+    steps.note(format!("nightly summaries: {summaries}"));
+    assert_eq!(summaries, 1, "one nightly_summary for the night");
 
     // ---- 8. recommend ----
     // ---- serve --api-only ----

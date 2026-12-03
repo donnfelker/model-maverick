@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::PgPool;
 
+use crate::nightly_summary;
 use crate::{
     BatchEnd, BatchFollowupArgs, BatchLeaseError, BatchLeaseManager, BatchLeaseOutcome, JobArgs,
     JobKind, JobsError, with_job_timeout,
@@ -354,7 +355,9 @@ impl TaskHandler for RegressionScanJob {
         with_job_timeout(&ctx, JobKind::RegressionScan, async {
             regression_scan(ctx.pg_pool(), &self.0, config, ctx.worker_id())
                 .await
-                .map(|_| ())
+                .map_err(|error| error.to_string())?;
+            // The summary waits for this stamp and drift_report's (bead y7zj.2.5).
+            nightly_summary::after_followup(&ctx, &self.0.batch_id).await
         })
         .await
     }

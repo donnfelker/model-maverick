@@ -219,6 +219,7 @@ logged, but it never blocks or fails the write that created the row.
 | `model_withdrawn` | warning | `model_discovery` and the models refresh (D51) | A non-retired `direct` column's model is no longer in its provider's list. One alert per column. The column keeps its status until you deprecate it. |
 | `nightly_missed` | critical | `batch_watchdog` | A `nightly_smoke` or `weekly_sweep` window has no `completed` or `skipped` batch by its scheduled time plus `MAVERICK_NIGHTLY_GRACE`. A batch still running counts as missed. The subject is `{kind, window}`. One alert per window. See "Batch watchdog". |
 | `chain_incomplete` | warning | `batch_watchdog` | A batch completed, but `drift_report` has not run for it by the same deadline. The subject is `{kind, window, last_step}`: the follow-up stage stamped last, or `none`. One alert per window. |
+| `nightly_summary` | info | the batch job, `regression_scan`, and `drift_report` | What one `nightly_smoke` or `weekly_sweep` batch did: its runs, cells, spend, regressions, and the night's drift. One alert per batch. The subject is `{kind, window, batch_id}`. `MAVERICK_NIGHTLY_SUMMARY=off` turns it off. See "Nightly summary". |
 
 Read the feed at `GET /internal/v1/alerts?since=&kind=` (internal listener, a bearer token
 from `MAVERICK_INTERNAL_TOKENS`).
@@ -752,6 +753,30 @@ checks the `nightly_smoke` and `weekly_sweep` windows that `MAVERICK_CRON_NIGHTL
 
 Both kinds are operator alerts. They name no tenant. To rerun a missed night, use
 `maverick batch run` below.
+
+### Nightly summary
+
+Each `nightly_smoke` and `weekly_sweep` batch gets one info `nightly_summary` alert, so
+every configured destination hears how the night went. `MAVERICK_NIGHTLY_SUMMARY` is
+`on` (the default) or `off`. Any other value fails startup.
+
+- A batch that ran gets its summary once both `regression_scan` and `drift_report`
+  have finished for it. They run beside `calibration_score` after the rebuild, in any
+  order, and the last of the two writes it.
+- A batch that the spend guard skipped, and a batch with nothing to run, chain nothing.
+  The batch job writes their summary at once. A skipped batch's status line names the
+  refusal reason, such as `skipped (spend_refusal)`.
+- The message is plain text, one fact per line: the status and attempt, the runs by
+  result, the cells planned and skipped, the actual and projected spend with the cap of
+  the batch's kind and the judge spend, the `regression` alerts that name the batch
+  (and how many are critical), the night's drift counts, the 10 significant drift
+  deltas with the largest `|z|`, and every leader change. Amounts are the exact ledger
+  values, as `maverick batch status` prints them.
+- The subject is `{kind, window, batch_id}`. One summary is written per batch. A
+  redelivered chain job finds the summary and writes none. A follow-up that failed
+  after its own commit writes the missing summary on its retry.
+- The message holds ids, counts, and amounts only. It never holds a prompt, a model
+  output, or a destination URL.
 
 ### Batch status and reruns (D55)
 

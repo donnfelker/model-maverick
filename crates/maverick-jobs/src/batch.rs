@@ -38,6 +38,7 @@ use serde_json::value::RawValue;
 use sqlx::PgPool;
 
 use crate::fold::save_scores;
+use crate::nightly_summary;
 use crate::rebuild::{enqueue_in, with_heartbeat};
 use crate::spend_guard::{SpendGuardError, check_spend, spend_check, window_spend};
 use crate::{
@@ -986,7 +987,11 @@ async fn run_handler(ctx: &WorkerContext, job: JobArgs) -> Result<(), String> {
             &Cancellation::new(),
         )
         .await
-        .map(|_| ())
+        .map_err(|error| error.to_string())?;
+        // A skipped batch, and a batch with nothing to run, chain nothing: their summary
+        // is due now (bead y7zj.2.5). `run_batch` validated the window.
+        let window = job.window().map_err(|error| error.to_string())?;
+        nightly_summary::after_batch(ctx, kind, &window).await
     })
     .await
 }

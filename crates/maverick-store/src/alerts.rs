@@ -62,6 +62,34 @@ pub async fn list_alerts_by_kind<'e>(
     .await
 }
 
+/// The alerts of one kind whose subject names a batch (`subject.batch_id`), and how many
+/// of them are critical. New in the Rust port (bead y7zj.2.5): the nightly summary counts
+/// the night's regressions and finds its own earlier summary with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BatchAlertCounts {
+    pub total: i64,
+    pub critical: i64,
+}
+
+/// Counts the `kind` alerts whose subject has `"batch_id": batch_id`.
+pub async fn count_batch_alerts<'e>(
+    db: impl PgExecutor<'e>,
+    kind: &str,
+    batch_id: &str,
+) -> sqlx::Result<BatchAlertCounts> {
+    sqlx::query_as!(
+        BatchAlertCounts,
+        r#"select count(*) as "total!",
+                  count(*) filter (where severity = 'critical') as "critical!"
+           from alerts
+           where kind = $1 and subject ->> 'batch_id' = $2"#,
+        kind,
+        batch_id
+    )
+    .fetch_one(db)
+    .await
+}
+
 /// `ListRegressionAlertsForColumn`: regression alerts whose subject names the column.
 pub async fn list_regression_alerts_for_column<'e>(
     db: impl PgExecutor<'e>,

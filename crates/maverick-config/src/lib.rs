@@ -28,6 +28,7 @@ const COLUMN_LIST: &str =
 const CRON: &str = "must be a 5-field cron expression like \"0 3 * * *\"";
 const DURATION: &str = "must be a positive duration like \"120s\"";
 const BOOLEAN: &str = "must be true or false";
+const ON_OFF: &str = "must be on or off";
 const HTTP_URL: &str = "must be an http:// or https:// URL";
 const MODELS_DEV_PRICE_MAP: &str = "must be a JSON array of mapping objects with non-empty column_provider, column_model_id, column_endpoint, models_dev_provider, and models_dev_model_id";
 const DEFAULT_MODELS_DEV_PRICE_URL: &str = "https://models.dev/api.json";
@@ -198,6 +199,9 @@ pub struct Config {
     /// time a nightly or weekly window has to finish before the watchdog alerts. At
     /// most 24h.
     pub nightly_grace: Duration,
+    /// `MAVERICK_NIGHTLY_SUMMARY` (bead y7zj.2.5, Rust-only): `on` (the default) writes one
+    /// `nightly_summary` operator alert per benchmark batch; `off` writes none.
+    pub nightly_summary: bool,
     pub models_dev_price_url: String,
     pub models_dev_price_map: Vec<ModelsDevPriceMapEntry>,
     pub otel_exporter_endpoint: String,
@@ -363,6 +367,7 @@ impl fmt::Debug for Config {
             .field("cron_history_prune", &self.cron_history_prune)
             .field("cron_batch_watchdog", &self.cron_batch_watchdog)
             .field("nightly_grace", &self.nightly_grace)
+            .field("nightly_summary", &self.nightly_summary)
             .field("models_dev_price_url", &self.models_dev_price_url)
             .field("models_dev_price_map", &self.models_dev_price_map)
             .field(
@@ -623,6 +628,7 @@ where
         Duration::from_secs(24 * 60 * 60),
         &mut issues,
     );
+    let nightly_summary = on_off(&lookup, "MAVERICK_NIGHTLY_SUMMARY", true, &mut issues);
 
     let classifier_zero_retention_column =
         optional_opt(&lookup, "MAVERICK_CLASSIFIER_ZERO_RETENTION_COLUMN");
@@ -789,6 +795,7 @@ where
             cron_history_prune,
             cron_batch_watchdog,
             nightly_grace,
+            nightly_summary,
             models_dev_price_url,
             models_dev_price_map,
             otel_exporter_endpoint,
@@ -1062,6 +1069,22 @@ where
         "0" | "f" | "F" | "FALSE" | "false" | "False" => false,
         _ => {
             issue(issues, name, BOOLEAN);
+            default
+        }
+    }
+}
+
+/// `on` or `off`, exactly. Unset or empty is `default`.
+fn on_off<F>(lookup: &F, name: &str, default: bool, issues: &mut Vec<ConfigIssue>) -> bool
+where
+    F: Fn(&str) -> Option<String>,
+{
+    match present(lookup, name).as_deref() {
+        None => default,
+        Some("on") => true,
+        Some("off") => false,
+        Some(_) => {
+            issue(issues, name, ON_OFF);
             default
         }
     }
@@ -1667,6 +1690,41 @@ mod tests {
         }
         let config = load(&[("MAVERICK_AFFINITY_TTL", "720h")]).expect("the maximum");
         assert_eq!(config.affinity_ttl, Duration::from_secs(720 * 60 * 60));
+    }
+
+    /// Bead y7zj.2.5: the nightly summary is on unless set to exactly `off`.
+    #[test]
+    fn nightly_summary_is_on_or_off() {
+        let base = [
+            ("MAVERICK_ROLE", "origin"),
+            ("MAVERICK_DATABASE_URL", "postgres://db"),
+            ("MAVERICK_INTERNAL_TOKENS", "ops:alpha"),
+            ("MAVERICK_CAPTURE_MASTER_KEY", "ab".repeat(32).leak()),
+        ];
+        let load = |extra: &[(&'static str, &'static str)]| {
+            load_with(|name| {
+                extra
+                    .iter()
+                    .chain(base.iter())
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| (*value).to_owned())
+            })
+        };
+        assert!(load(&[]).expect("default").nightly_summary);
+        for (value, on) in [("on", true), ("off", false), ("", true)] {
+            let config = load(&[("MAVERICK_NIGHTLY_SUMMARY", value)]).expect(value);
+            assert_eq!(config.nightly_summary, on, "{value:?}");
+        }
+        for value in ["ON", "Off", "true", "1", "yes", " on"] {
+            let error = load(&[("MAVERICK_NIGHTLY_SUMMARY", value)]).expect_err(value);
+            assert!(
+                error
+                    .issues()
+                    .iter()
+                    .any(|issue| issue.var == "MAVERICK_NIGHTLY_SUMMARY" && issue.reason == ON_OFF),
+                "{value:?}: {error}"
+            );
+        }
     }
 
     /// Bead y7zj.2.4: the batch watchdog's schedule and grace, their defaults, and their

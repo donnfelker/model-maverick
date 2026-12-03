@@ -35,6 +35,7 @@ use maverick_store::drift::{self, DriftNight, NewDriftDelta, NewDriftRankChange,
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
 
+use crate::nightly_summary;
 use crate::rebuild::{enqueue_in, with_heartbeat};
 use crate::{
     BatchEnd, BatchLeaseError, BatchLeaseManager, BatchLeaseOutcome, JobArgs, JobKind, JobsError,
@@ -418,7 +419,13 @@ impl TaskHandler for DriftReportJob {
         with_job_timeout(&ctx, JobKind::DriftReport, async {
             drift_report(ctx.pg_pool(), &self.0, config, ctx.worker_id())
                 .await
-                .map(|_| ())
+                .map_err(|error| error.to_string())?;
+            // The summary waits for this stamp and regression_scan's (bead y7zj.2.5). A
+            // replica report names no batch.
+            match &self.0.batch_id {
+                Some(batch_id) => nightly_summary::after_followup(&ctx, batch_id).await,
+                None => Ok(()),
+            }
         })
         .await
     }

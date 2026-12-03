@@ -1,0 +1,25 @@
+---
+source: crates/maverick-jobs/tests/nightly_summary.rs
+expression: "stored[0].message"
+---
+nightly_smoke 2030-05-02: batch bat_night completed, attempt 2
+runs: 20 ok, 2 failed, 1 timed out, 3 parse failures
+cells: 4 planned, 1 skipped
+spend: $1.0625 actual, $1.25 projected, cap $25, judge $0.125
+regressions: 2 (1 critical)
+drift on 2030-05-02: 13 deltas, 8 significant improvements, 4 significant degradations, 3 leader changes, 1 top-k moves
+top significant deltas by |z|:
+- col_a coding tier 1 quality: 0.5 -> 0.75, z 6.00, improved
+- col_b coding tier 1 quality: 0.5 -> 0.25, z -5.75, degraded
+- col_c coding tier 1 quality: 0.5 -> 0.75, z 5.50, improved
+- col_d coding tier 1 quality: 0.5 -> 0.75, z 5.25, improved
+- col_a coding tier 2 quality: 0.5 -> 0.25, z -5.00, degraded
+- col_b coding tier 2 quality: 0.5 -> 0.75, z 4.75, improved
+- col_c coding tier 2 quality: 0.5 -> 0.75, z 4.50, improved
+- col_d coding tier 2 quality: 0.5 -> 0.25, z -4.25, degraded
+- col_a coding tier 3 quality: 0.5 -> 0.75, z 4.00, improved
+- col_b coding tier 3 quality: 0.5 -> 0.75, z 3.75, improved
+leader changes:
+- coding tier 1: col_b replaces col_a
+- coding tier 2: col_c is the first leader
+- coding tier 3: col_d no longer leads, and no column does

@@ -12,6 +12,7 @@ pub mod fold;
 pub mod matrix_export;
 pub mod matrix_pull;
 mod metrics;
+pub mod nightly_summary;
 pub mod predictions;
 pub mod probes;
 pub mod rebuild;

@@ -31,6 +31,7 @@ use crate::batch_watchdog::{BatchWatchdogConfig, BatchWatchdogJob};
 use crate::catalog::{self, CatalogDeps, ModelsDevPriceSource, PriceSource};
 use crate::discovery::{self, DiscoveryConfig};
 use crate::drift_report::{DriftReportConfig, DriftReportJob};
+use crate::nightly_summary::NightlySummaryConfig;
 use crate::predictions::{
     CalibrationConfig, CalibrationScoreJob, PredictionLockConfig, PredictionLockJob,
 };
@@ -190,6 +191,7 @@ pub fn worker_options(
         listers: deps.model_listers,
     };
     let watchdog = BatchWatchdogConfig::new(client, config.nightly_grace, deps.notifier.clone());
+    let summary = NightlySummaryConfig::from_config(config, deps.notifier.clone());
     let retention = RetentionConfig {
         notifier: deps.notifier,
         capture_retention: Duration::from_secs(u64::from(config.capture_retention_hours) * 3600),
@@ -208,6 +210,7 @@ pub fn worker_options(
             lease: lease.clone(),
         })
         .add_extension(regression)
+        .add_extension(summary)
         .add_extension(DriftReportConfig {
             drift: DriftConfig::default(),
             lease: lease.clone(),

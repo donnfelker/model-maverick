@@ -3,7 +3,7 @@
 use std::sync::LazyLock;
 
 use chrono::{DateTime, TimeZone, Utc};
-use maverick_store::alerts::{self, Alert};
+use maverick_store::alerts::{self, Alert, BatchAlertCounts};
 use maverick_store::{JsonRawValue, MIGRATOR, sqlstate};
 use maverick_testdb::Schema;
 use sqlx::PgPool;
@@ -133,5 +133,106 @@ async fn alerts_are_listed_oldest_first_by_kind_subject_and_feed() {
         ["alr_3", "alr_5", "alr_6"]
     );
     pool.close().await;
+    db.close().await;
+}
+
+/// Bead y7zj.2.5: only alerts of the kind whose subject's `batch_id` matches exactly count.
+#[tokio::test]
+async fn batch_alerts_are_counted_by_kind_and_subject_batch_id() {
+    let Some(db) = maverick_testdb::database(&SCHEMA).await else {
+        return;
+    };
+    let pool = db.pool().await;
+    let insert =
+        |id: &'static str, kind: &'static str, severity: &'static str, subject: &'static str| {
+            let pool = pool.clone();
+            async move {
+                let subject = JsonRawValue::from_string(subject.to_owned()).expect("subject");
+                alerts::insert_alert(&pool, id, kind, severity, &subject, "message")
+                    .await
+                    .expect("alert");
+            }
+        };
+    insert(
+        "alr_1",
+        "regression",
+        "critical",
+        r#"{"batch_id":"bat_a","model_column_id":"col_a"}"#,
+    )
+    .await;
+    insert(
+        "alr_2",
+        "regression",
+        "warning",
+        r#"{"batch_id":"bat_a","model_column_id":"col_b"}"#,
+    )
+    .await;
+    insert("alr_3", "regression", "critical", r#"{"batch_id":"bat_b"}"#).await;
+    insert(
+        "alr_4",
+        "parse_failure_rate",
+        "warning",
+        r#"{"batch_id":"bat_a"}"#,
+    )
+    .await;
+    insert(
+        "alr_5",
+        "regression",
+        "warning",
+        r#"{"batch_id":"bat_a_2"}"#,
+    )
+    .await;
+    insert(
+        "alr_6",
+        "regression",
+        "critical",
+        r#"{"model_column_id":"bat_a"}"#,
+    )
+    .await;
+    insert(
+        "alr_7",
+        "regression",
+        "warning",
+        r#"{"batch_id":["bat_a"]}"#,
+    )
+    .await;
+
+    let count = |kind: &'static str, batch: &'static str| {
+        let pool = pool.clone();
+        async move {
+            alerts::count_batch_alerts(&pool, kind, batch)
+                .await
+                .expect("count")
+        }
+    };
+    assert_eq!(
+        count("regression", "bat_a").await,
+        BatchAlertCounts {
+            total: 2,
+            critical: 1
+        }
+    );
+    assert_eq!(
+        count("regression", "bat_b").await,
+        BatchAlertCounts {
+            total: 1,
+            critical: 1
+        }
+    );
+    assert_eq!(
+        count("parse_failure_rate", "bat_a").await,
+        BatchAlertCounts {
+            total: 1,
+            critical: 0
+        }
+    );
+    assert_eq!(
+        count("regression", "bat_c").await,
+        BatchAlertCounts::default()
+    );
+    assert_eq!(
+        count("nightly_summary", "bat_a").await,
+        BatchAlertCounts::default()
+    );
     db.close().await;
 }
