@@ -287,7 +287,9 @@ fn optional_number(value: Option<f32>) -> Result<JsonValue, String> {
     value.map_or(Ok(JsonValue::Null), number)
 }
 
-fn delta_entry(row: &DriftDelta) -> Result<JsonValue, String> {
+/// A `GET /v1/history/drift` item. `maverick drift report --format json` prints the same
+/// object (bead y7zj.3.8).
+pub fn delta_entry(row: &DriftDelta) -> Result<JsonValue, String> {
     Ok(JsonValue::Object(vec![
         string("as_of", &night_text(row.as_of)),
         string("column_id", &row.model_column_id),
@@ -316,7 +318,9 @@ fn rank(value: Option<i32>) -> JsonValue {
     value.map_or(JsonValue::Null, |rank| JsonValue::Number(rank.to_string()))
 }
 
-fn rank_change_entry(row: &DriftRankChange) -> JsonValue {
+/// A `GET /v1/history/drift/rank-changes` item. `maverick drift report --format json`
+/// prints the same object (bead y7zj.3.8).
+pub fn rank_change_entry(row: &DriftRankChange) -> JsonValue {
     JsonValue::Object(vec![
         string("as_of", &night_text(row.as_of)),
         string("capability", &row.capability),

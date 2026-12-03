@@ -25,6 +25,9 @@ mod telemetry;
 pub mod version;
 
 pub use health::HealthState;
+pub use history::drift::{
+    delta_entry as drift_delta_object, rank_change_entry as drift_rank_change_object,
+};
 pub use internal::InternalSettings;
 pub use internal::batches::entry as batch_object;
 pub use recommend::{AffinitySettings, RecommendConfig, RecommendError, Recommended, recommend};

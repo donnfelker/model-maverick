@@ -11,6 +11,7 @@ mod batch;
 mod cli;
 mod corpus;
 mod demo;
+mod drift;
 pub mod flags;
 mod key;
 pub mod logging;
@@ -24,5 +25,6 @@ pub mod version;
 
 pub use batch::BATCH_USAGE;
 pub use cli::{CORPUS_USAGE, KEY_USAGE, MAIN_USAGE, MATRIX_USAGE, SPEND_USAGE, run, run_with_env};
+pub use drift::DRIFT_USAGE;
 pub use logging::Output;
 pub use matrix::NO_ACTIVE_BUNDLE;

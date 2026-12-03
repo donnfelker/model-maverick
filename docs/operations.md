@@ -734,8 +734,8 @@ inside `maverick serve`: skip them with `--api-only`, or run them alone with
 ## Nightly runs
 
 The origin benchmarks the columns every night and every week. This section is the
-operator's routine. "Batch watchdog", "Nightly summary", and "Batch status and reruns"
-below are the reference for each tool. `docs/architecture/nightly-benchmark.md` explains
+operator's routine. "Batch watchdog", "Nightly summary", "Batch status and reruns", and
+"Drift report" below are the reference for each tool. `docs/architecture/nightly-benchmark.md` explains
 the chain.
 
 ### The schedule
@@ -776,6 +776,8 @@ the chain.
    `spend_warning`, `spend_refusal`, `job_failure`, and `regression`.
 4. `GET /health/detail` has `job_queue` `ok`, and `last_batch_times.nightly_smoke` is
    the night's completion time.
+5. For the night's model drift, run `drift report` (see "Drift report" below). It prints
+   the leader changes and the significant deltas.
 
 `INTERNAL` and `AUTH` are as in `docs/runbook-go-live.md`: the internal listener and one
 `MAVERICK_INTERNAL_TOKENS` entry.
@@ -894,6 +896,34 @@ The hidden `maverick batch` command shows the nightly ledger and runs one night 
 kamal app exec --roles=web --primary "batch status --last 14"
 kamal app exec --roles=web --primary "batch run --kind nightly_smoke --window YYYY-MM-DD --dry-run"
 kamal app exec --roles=web --primary "batch run --kind nightly_smoke --window YYYY-MM-DD"
+```
+
+### Drift report (D56)
+
+The hidden `maverick drift report` command prints the stored drift results: the deltas
+and the rank changes that `drift_report` writes. It reads the store directly, so it
+needs only `MAVERICK_DATABASE_URL` and the rest of the configuration. It works on an
+origin and on a replica.
+
+- `maverick drift report [--night YYYY-MM-DD | --since YYYY-MM-DD]
+  [--significant-only=true|false] [--format md|json]`
+- With neither `--night` nor `--since`, it reports the newest night that has drift rows.
+  `--since` reports every night on or after the date, newest first. Use one of the two,
+  not both.
+- For each night, the Markdown report (`--format md`, the default) prints the night's
+  counts, its leader changes, and then its deltas grouped by capability, largest `|z|`
+  first. `--significant-only` is on by default. `--significant-only=false` prints every
+  delta. With `--since` and significant deltas only, a night with no significant delta
+  and no rank change is not listed.
+- `--format json` prints `{"rank_changes": [...], "deltas": [...]}`. The items are the
+  `GET /v1/history/drift/rank-changes` and `GET /v1/history/drift` items, in the API's
+  order, with every rank change (`leader_changed` and `rank_moved`).
+- Usage errors exit 2 before the configuration is read. Configuration and database
+  failures exit 1.
+
+```sh
+kamal app exec --roles=web --primary "drift report"
+kamal app exec --roles=web --primary "drift report --since YYYY-MM-DD --format json"
 ```
 
 ## Live provider smoke test

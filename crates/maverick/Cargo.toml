@@ -57,3 +57,5 @@ opentelemetry-otlp = { workspace = true }
 maverick-bundle = { workspace = true, features = ["test-keys"] }
 maverick-testdb = { workspace = true }
 reqwest = { workspace = true }
+# The drift report's Markdown snapshot (bead y7zj.3.8).
+insta = { workspace = true }

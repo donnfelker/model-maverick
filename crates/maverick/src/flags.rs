@@ -76,12 +76,18 @@ impl FlagSet {
     }
 
     /// Defines a bool flag (default false).
-    pub fn bool(mut self, name: &'static str, usage: &'static str) -> Self {
+    pub fn bool(self, name: &'static str, usage: &'static str) -> Self {
+        self.bool_default(name, false, usage)
+    }
+
+    /// Defines a bool flag with a default (Go `flag.Bool(name, value, usage)`). A `true`
+    /// default is turned off with `-name=false`.
+    pub fn bool_default(mut self, name: &'static str, default: bool, usage: &'static str) -> Self {
         self.flags.push(Flag {
             name,
             usage,
             kind: Kind::Bool,
-            default: "false",
+            default: if default { "true" } else { "false" },
         });
         self
     }
@@ -112,7 +118,7 @@ impl FlagSet {
         for flag in &self.flags {
             match flag.kind {
                 Kind::Bool => {
-                    parsed.bools.insert(flag.name, false);
+                    parsed.bools.insert(flag.name, flag.default == "true");
                 }
                 Kind::String => {
                     parsed.strings.insert(flag.name, flag.default.to_owned());
@@ -307,6 +313,27 @@ mod tests {
         // A value may contain '='.
         let (parsed, _) = parse(&["--dir=a=b"]);
         assert_eq!(parsed.expect("parses").string("dir"), "a=b");
+    }
+
+    #[test]
+    fn a_bool_default_holds_until_the_flag_sets_it() {
+        let set = FlagSet::new("t")
+            .bool_default("on", true, "starts on")
+            .bool("off", "starts off");
+        let mut err = Vec::new();
+        let unset = set.parse(&[], &mut err).expect("parses");
+        assert!(unset.bool("on"));
+        assert!(!unset.bool("off"));
+        let args: Vec<String> = ["-on=false", "--off"].map(str::to_owned).to_vec();
+        let set_both = set.parse(&args, &mut err).expect("parses");
+        assert!(!set_both.bool("on"));
+        assert!(set_both.bool("off"));
+        let mut usage = Vec::new();
+        set.print_defaults(&mut usage);
+        assert_eq!(
+            String::from_utf8(usage).expect("utf8"),
+            "  -off\n    \tstarts off\n  -on\n    \tstarts on (default true)\n"
+        );
     }
 
     #[test]

@@ -2352,6 +2352,7 @@ dependencies = [
  "chrono",
  "hyper",
  "hyper-util",
+ "insta",
  "maverick-alerts",
  "maverick-api",
  "maverick-bundle",
