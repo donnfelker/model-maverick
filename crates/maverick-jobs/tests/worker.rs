@@ -169,8 +169,8 @@ async fn a_bad_firing_time_fails_the_trigger() {
     assert!(queued(&pool).await.is_empty());
 }
 
-/// The catalog, discovery, and retention tasks find their configuration on the worker
-/// and run.
+/// The catalog, discovery, retention, and batch watchdog tasks find their configuration
+/// on the worker and run.
 #[tokio::test]
 async fn catalog_and_retention_tasks_run_through_the_worker() {
     let Some(db) = maverick_testdb::database(&SCHEMA).await else {
@@ -191,7 +191,9 @@ async fn catalog_and_retention_tasks_run_through_the_worker() {
     add(&utils, "model_discovery", json!({"day": "2031-01-02"})).await;
     add(&utils, "capture_expiry", json!({"hour": "2031-01-02T05"})).await;
     add(&utils, "history_prune", json!({"day": "2031-01-02"})).await;
-    for _ in 0..5 {
+    // Bead y7zj.2.4: no cron has run, so graphile knows no crontab and no window counts.
+    add(&utils, "batch_watchdog", json!({"hour": "2031-01-02T05"})).await;
+    for _ in 0..6 {
         worker.run_once().await.expect("run");
     }
     // Completed jobs are deleted; a failed one would stay queued with its error.
@@ -275,6 +277,8 @@ async fn deployment_role_limits_registered_jobs_and_crons() {
                 "regression_scan",
                 "calibration_score",
                 "model_discovery",
+                // Bead y7zj.2.4: only the origin runs the benchmark batches it watches.
+                "batch_watchdog",
             ]);
         }
         if export && role == Role::Origin {

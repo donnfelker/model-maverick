@@ -558,3 +558,19 @@ fn d49_matrix_stale_alert_kind_has_its_stored_name() {
     assert_eq!(serde_json::to_value(kind).unwrap(), stored);
     assert_eq!(serde_json::from_value::<AlertKind>(stored).unwrap(), kind);
 }
+
+/// Bead y7zj.2.4 (gap plan §3.1): the batch watchdog's two operator kinds, which the Go
+/// engine never had. The stored names are the bead's, and serde reads and writes them.
+#[test]
+fn batch_watchdog_alert_kinds_have_their_stored_names() {
+    for (kind, stored) in [
+        (AlertKind::NightlyMissed, "nightly_missed"),
+        (AlertKind::ChainIncomplete, "chain_incomplete"),
+    ] {
+        let value = Value::String(stored.to_owned());
+        assert_eq!(kind.as_str(), stored);
+        assert_eq!(kind.to_string(), stored);
+        assert_eq!(serde_json::to_value(kind).unwrap(), value);
+        assert_eq!(serde_json::from_value::<AlertKind>(value).unwrap(), kind);
+    }
+}

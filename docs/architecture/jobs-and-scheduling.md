@@ -24,10 +24,11 @@ Each kind is one `JobKind` variant, and each has a row here (`crates/maverick-jo
 | `capture_expiry` | Hourly hard-delete of expired debug captures and windows. |
 | `affinity_prune` | Hourly delete of expired conversation affinity rows (D44). |
 | `history_prune` | Daily prune of aged history. Aggregates, calibration, drift results, and audit rows are never pruned. |
+| `batch_watchdog` | Hourly on an origin: a critical `nightly_missed` for a nightly or weekly window of the last 48 hours with no finished batch after the grace, and a warning `chain_incomplete` for a completed batch that `drift_report` has not reached. One alert per window. |
 
 The role decides which kinds a worker registers (D49). A replica registers no corpus kind
-(`prediction_lock`, the two batches, the three rebuild follow-ups, `model_discovery`), and
-never claims one that is already queued. `matrix_export` registers only on an origin with
+(`prediction_lock`, the two batches, the three rebuild follow-ups, `model_discovery`,
+`batch_watchdog`), and never claims one that is already queued. `matrix_export` registers only on an origin with
 `MAVERICK_MATRIX_EXPORT_DIR`, `matrix_pull` only on a replica with
 `MAVERICK_MATRIX_PULL_URL`, and a replica's `price_sync` only with
 `MAVERICK_CRON_PRICE_SYNC`.
@@ -50,6 +51,14 @@ These kinds are scheduled by a configurable cron. The defaults are defined ident
 | `MAVERICK_CRON_CAPTURE_EXPIRY` | `0 * * * *` | capture expiry, hourly |
 | `MAVERICK_CRON_AFFINITY_PRUNE` | `5 * * * *` | affinity prune, hourly at :05 |
 | `MAVERICK_CRON_HISTORY_PRUNE` | `0 5 * * *` | history prune, 05:00 |
+| `MAVERICK_CRON_BATCH_WATCHDOG` | `15 * * * *` | batch watchdog, hourly at :15, origin only |
+
+Every schedule is UTC. A trigger names its firing's window by the UTC date, and the
+batch watchdog derives the nightly and weekly windows from `MAVERICK_CRON_NIGHTLY` and
+`MAVERICK_CRON_WEEKLY` in UTC. A window is due at its scheduled time plus
+`MAVERICK_NIGHTLY_GRACE` (default 6h, at most 24h), and it counts only from the time
+graphile_worker first registered the kind's cron. graphile_worker matches a crontab on
+the worker process's local clock, so the worker runs with `TZ` unset or `TZ=UTC`.
 
 The chained kinds (`aggregate_rebuild`, `regression_scan`, `calibration_score`, `drift_report`, `matrix_export`) have no cron. A preceding job enqueues them. On a replica, `matrix_pull` and `maverick matrix import` enqueue `drift_report` after an import. Because `graphile_worker` keeps a crontab payload fixed, each scheduled kind gets a small trigger task that, on firing, reads the scheduled time and enqueues the real job for that window under the kind's job key.
 

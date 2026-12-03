@@ -191,6 +191,13 @@ pub struct Config {
     /// `MAVERICK_CRON_AFFINITY_PRUNE` (spec §11; D44, Rust-only).
     pub cron_affinity_prune: String,
     pub cron_history_prune: String,
+    /// `MAVERICK_CRON_BATCH_WATCHDOG` (bead y7zj.2.4, Rust-only): the hourly check for
+    /// missed nights and unfinished chains. Origin only.
+    pub cron_batch_watchdog: String,
+    /// `MAVERICK_NIGHTLY_GRACE` (bead y7zj.2.4, Rust-only): how long after its scheduled
+    /// time a nightly or weekly window has to finish before the watchdog alerts. At
+    /// most 24h.
+    pub nightly_grace: Duration,
     pub models_dev_price_url: String,
     pub models_dev_price_map: Vec<ModelsDevPriceMapEntry>,
     pub otel_exporter_endpoint: String,
@@ -354,6 +361,8 @@ impl fmt::Debug for Config {
             .field("cron_capture_expiry", &self.cron_capture_expiry)
             .field("cron_affinity_prune", &self.cron_affinity_prune)
             .field("cron_history_prune", &self.cron_history_prune)
+            .field("cron_batch_watchdog", &self.cron_batch_watchdog)
+            .field("nightly_grace", &self.nightly_grace)
             .field("models_dev_price_url", &self.models_dev_price_url)
             .field("models_dev_price_map", &self.models_dev_price_map)
             .field(
@@ -601,6 +610,19 @@ where
         "0 5 * * *",
         &mut issues,
     );
+    let cron_batch_watchdog = cron(
+        &lookup,
+        "MAVERICK_CRON_BATCH_WATCHDOG",
+        "15 * * * *",
+        &mut issues,
+    );
+    let nightly_grace = duration(
+        &lookup,
+        "MAVERICK_NIGHTLY_GRACE",
+        Duration::from_secs(6 * 60 * 60),
+        Duration::from_secs(24 * 60 * 60),
+        &mut issues,
+    );
 
     let classifier_zero_retention_column =
         optional_opt(&lookup, "MAVERICK_CLASSIFIER_ZERO_RETENTION_COLUMN");
@@ -765,6 +787,8 @@ where
             cron_capture_expiry,
             cron_affinity_prune,
             cron_history_prune,
+            cron_batch_watchdog,
+            nightly_grace,
             models_dev_price_url,
             models_dev_price_map,
             otel_exporter_endpoint,
@@ -1643,6 +1667,73 @@ mod tests {
         }
         let config = load(&[("MAVERICK_AFFINITY_TTL", "720h")]).expect("the maximum");
         assert_eq!(config.affinity_ttl, Duration::from_secs(720 * 60 * 60));
+    }
+
+    /// Bead y7zj.2.4: the batch watchdog's schedule and grace, their defaults, and their
+    /// startup errors.
+    #[test]
+    fn batch_watchdog_settings_parse_and_default() {
+        let base = [
+            ("MAVERICK_ROLE", "origin"),
+            ("MAVERICK_DATABASE_URL", "postgres://db"),
+            ("MAVERICK_INTERNAL_TOKENS", "ops:alpha"),
+            ("MAVERICK_CAPTURE_MASTER_KEY", "ab".repeat(32).leak()),
+        ];
+        let load = |extra: &[(&'static str, &'static str)]| {
+            load_with(|name| {
+                extra
+                    .iter()
+                    .chain(base.iter())
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| (*value).to_owned())
+            })
+        };
+        let config = load(&[]).expect("defaults");
+        assert_eq!(config.cron_batch_watchdog, "15 * * * *");
+        assert_eq!(config.nightly_grace, Duration::from_secs(6 * 60 * 60));
+
+        let config = load(&[
+            ("MAVERICK_CRON_BATCH_WATCHDOG", "45 */2 * * *"),
+            ("MAVERICK_NIGHTLY_GRACE", "90m"),
+        ])
+        .expect("set");
+        assert_eq!(config.cron_batch_watchdog, "45 */2 * * *");
+        assert_eq!(config.nightly_grace, Duration::from_secs(90 * 60));
+        let config = load(&[("MAVERICK_NIGHTLY_GRACE", "24h")]).expect("the maximum");
+        assert_eq!(config.nightly_grace, Duration::from_secs(24 * 60 * 60));
+
+        for (var, value, reason) in [
+            ("MAVERICK_NIGHTLY_GRACE", "0s", DURATION),
+            ("MAVERICK_NIGHTLY_GRACE", "six hours", DURATION),
+            ("MAVERICK_NIGHTLY_GRACE", "-1h", DURATION),
+            ("MAVERICK_NIGHTLY_GRACE", "25h", "must not exceed 24h0m0s"),
+        ] {
+            let error = load(&[(var, value)]).expect_err(value);
+            assert!(
+                error
+                    .issues()
+                    .iter()
+                    .any(|issue| issue.var == var && issue.reason == reason),
+                "{var}={value}: {error}"
+            );
+        }
+        // The field count fails here. A value out of range fails at startup in
+        // `maverick_jobs::JobClient::new`, as for every schedule.
+        for value in ["15 * * *", "every hour", ""] {
+            let error = load(&[("MAVERICK_CRON_BATCH_WATCHDOG", value)]);
+            if value.is_empty() {
+                // An empty value is not supplied: the default.
+                assert_eq!(error.expect("empty").cron_batch_watchdog, "15 * * * *");
+                continue;
+            }
+            let error = error.expect_err(value);
+            assert!(
+                error.issues().iter().any(
+                    |issue| issue.var == "MAVERICK_CRON_BATCH_WATCHDOG" && issue.reason == CRON
+                ),
+                "{value}: {error}"
+            );
+        }
     }
 
     #[test]

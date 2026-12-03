@@ -4,6 +4,7 @@
 //! schedule validation, queue keys, retry attempts, and per-kind timeouts.
 
 pub mod batch;
+pub mod batch_watchdog;
 pub mod catalog;
 pub mod discovery;
 pub mod drift_report;
@@ -74,10 +75,13 @@ pub enum JobKind {
     /// D44: deletes expired conversation affinity rows, hourly.
     AffinityPrune,
     HistoryPrune,
+    /// Bead y7zj.2.4: hourly on the origin, alerts for a missed nightly or weekly window
+    /// and for a completed batch whose chain did not finish.
+    BatchWatchdog,
 }
 
 impl JobKind {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::PredictionLock,
         Self::NightlySmoke,
         Self::WeeklySweep,
@@ -94,6 +98,7 @@ impl JobKind {
         Self::CaptureExpiry,
         Self::AffinityPrune,
         Self::HistoryPrune,
+        Self::BatchWatchdog,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -114,6 +119,7 @@ impl JobKind {
             Self::CaptureExpiry => "capture_expiry",
             Self::AffinityPrune => "affinity_prune",
             Self::HistoryPrune => "history_prune",
+            Self::BatchWatchdog => "batch_watchdog",
         }
     }
 
@@ -218,6 +224,7 @@ pub enum JobArgs {
     CaptureExpiry(HourArgs),
     AffinityPrune(HourArgs),
     HistoryPrune(DayArgs),
+    BatchWatchdog(HourArgs),
 }
 
 impl JobArgs {
@@ -239,6 +246,7 @@ impl JobArgs {
             Self::CaptureExpiry(_) => JobKind::CaptureExpiry,
             Self::AffinityPrune(_) => JobKind::AffinityPrune,
             Self::HistoryPrune(_) => JobKind::HistoryPrune,
+            Self::BatchWatchdog(_) => JobKind::BatchWatchdog,
         }
     }
 
@@ -257,6 +265,7 @@ impl JobArgs {
             Self::LatencyProbes(args)
             | Self::CaptureExpiry(args)
             | Self::AffinityPrune(args)
+            | Self::BatchWatchdog(args)
             | Self::MatrixPull(args) => {
                 json!({ "hour": args.hour })
             }
@@ -302,6 +311,7 @@ impl JobArgs {
             Self::LatencyProbes(args)
             | Self::CaptureExpiry(args)
             | Self::AffinityPrune(args)
+            | Self::BatchWatchdog(args)
             | Self::MatrixPull(args) => {
                 parse_hour(self.kind(), &args.hour)?;
                 Ok(args.hour.clone())
@@ -385,6 +395,8 @@ pub struct JobClientConfig {
     /// `MAVERICK_CRON_AFFINITY_PRUNE` (D44).
     pub cron_affinity_prune: String,
     pub cron_history_prune: String,
+    /// `MAVERICK_CRON_BATCH_WATCHDOG` (bead y7zj.2.4).
+    pub cron_batch_watchdog: String,
     pub recovery_sweep_threshold: Duration,
 }
 
@@ -408,6 +420,7 @@ impl Default for JobClientConfig {
             cron_capture_expiry: "0 * * * *".to_string(),
             cron_affinity_prune: "5 * * * *".to_string(),
             cron_history_prune: "0 5 * * *".to_string(),
+            cron_batch_watchdog: "15 * * * *".to_string(),
             recovery_sweep_threshold: GRAPHILE_RECOVERY_SWEEP_THRESHOLD,
         }
     }
@@ -433,6 +446,7 @@ impl From<&maverick_config::Config> for JobClientConfig {
             cron_capture_expiry: config.cron_capture_expiry.clone(),
             cron_affinity_prune: config.cron_affinity_prune.clone(),
             cron_history_prune: config.cron_history_prune.clone(),
+            cron_batch_watchdog: config.cron_batch_watchdog.clone(),
             recovery_sweep_threshold: GRAPHILE_RECOVERY_SWEEP_THRESHOLD,
         }
     }
@@ -448,7 +462,8 @@ impl JobClientConfig {
             | JobKind::AggregateRebuild
             | JobKind::RegressionScan
             | JobKind::CalibrationScore
-            | JobKind::ModelDiscovery => self.role == maverick_config::Role::Origin,
+            | JobKind::ModelDiscovery
+            | JobKind::BatchWatchdog => self.role == maverick_config::Role::Origin,
             JobKind::MatrixExport => {
                 self.role == maverick_config::Role::Origin && self.matrix_export_enabled
             }
@@ -1131,6 +1146,11 @@ fn validate_schedules(config: &JobClientConfig) -> Result<Vec<SchedulePlan>, Job
             JobKind::HistoryPrune,
             config.cron_history_prune.as_str(),
         ),
+        (
+            "MAVERICK_CRON_BATCH_WATCHDOG",
+            JobKind::BatchWatchdog,
+            config.cron_batch_watchdog.as_str(),
+        ),
     ]
     .into_iter()
     .filter(|(_, kind, _)| config.registers(*kind))
@@ -1176,6 +1196,7 @@ fn scheduled_args(kind: JobKind, at: DateTime<Utc>) -> JobArgs {
         JobKind::CaptureExpiry => JobArgs::CaptureExpiry(HourArgs { hour }),
         JobKind::AffinityPrune => JobArgs::AffinityPrune(HourArgs { hour }),
         JobKind::HistoryPrune => JobArgs::HistoryPrune(DayArgs { day: night }),
+        JobKind::BatchWatchdog => JobArgs::BatchWatchdog(HourArgs { hour }),
         JobKind::AggregateRebuild
         | JobKind::RegressionScan
         | JobKind::CalibrationScore
@@ -1572,6 +1593,7 @@ mod tests {
         assert_eq!(JobKind::CaptureExpiry.as_str(), "capture_expiry");
         assert_eq!(JobKind::AffinityPrune.as_str(), "affinity_prune");
         assert_eq!(JobKind::HistoryPrune.as_str(), "history_prune");
+        assert_eq!(JobKind::BatchWatchdog.as_str(), "batch_watchdog");
 
         assert_eq!(JobKind::NightlySmoke.max_attempts(), 3);
         assert_eq!(JobKind::WeeklySweep.max_attempts(), 3);
@@ -1601,6 +1623,7 @@ mod tests {
         );
         assert_eq!(JobKind::PredictionLock.timeout(&config), FAST_JOB_TIMEOUT);
         assert_eq!(JobKind::HistoryPrune.timeout(&config), FAST_JOB_TIMEOUT);
+        assert_eq!(JobKind::BatchWatchdog.timeout(&config), FAST_JOB_TIMEOUT);
         assert_eq!(JobKind::AffinityPrune.timeout(&config), FAST_JOB_TIMEOUT);
         assert_eq!(JobKind::ModelDiscovery.timeout(&config), FAST_JOB_TIMEOUT);
     }
@@ -1660,7 +1683,7 @@ mod tests {
     #[test]
     fn job_client_validates_all_crons_and_lease_ttl() {
         let client = JobClient::new(JobClientConfig::default()).expect("default config is valid");
-        assert_eq!(client.schedules().len(), 10);
+        assert_eq!(client.schedules().len(), 11);
 
         let mut config = JobClientConfig {
             cron_nightly: "99 99 * * *".to_string(),

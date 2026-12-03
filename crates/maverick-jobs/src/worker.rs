@@ -27,6 +27,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use crate::batch::{BatchConfig, NightlySmokeJob, WeeklySweepJob};
+use crate::batch_watchdog::{BatchWatchdogConfig, BatchWatchdogJob};
 use crate::catalog::{self, CatalogDeps, ModelsDevPriceSource, PriceSource};
 use crate::discovery::{self, DiscoveryConfig};
 use crate::drift_report::{DriftReportConfig, DriftReportJob};
@@ -46,7 +47,7 @@ use crate::{
 /// chained kinds (aggregate_rebuild, regression_scan, calibration_score, drift_report)
 /// are enqueued by the jobs before them, and a replica's matrix import enqueues
 /// drift_report.
-pub const SCHEDULED: [JobKind; 11] = [
+pub const SCHEDULED: [JobKind; 12] = [
     JobKind::MatrixPull,
     JobKind::PredictionLock,
     JobKind::NightlySmoke,
@@ -58,6 +59,7 @@ pub const SCHEDULED: [JobKind; 11] = [
     JobKind::CaptureExpiry,
     JobKind::AffinityPrune,
     JobKind::HistoryPrune,
+    JobKind::BatchWatchdog,
 ];
 
 /// What the workers share with the rest of the process.
@@ -187,6 +189,7 @@ pub fn worker_options(
         notifier: deps.notifier.clone(),
         listers: deps.model_listers,
     };
+    let watchdog = BatchWatchdogConfig::new(client, config.nightly_grace, deps.notifier.clone());
     let retention = RetentionConfig {
         notifier: deps.notifier,
         capture_retention: Duration::from_secs(u64::from(config.capture_retention_hours) * 3600),
@@ -239,6 +242,10 @@ pub fn worker_options(
             .define_job::<CronNightlySmoke>()
             .define_job::<CronWeeklySweep>()
             .define_job::<CronModelDiscovery>()
+            // Bead y7zj.2.4.
+            .add_extension(watchdog)
+            .define_job::<BatchWatchdogJob>()
+            .define_job::<CronBatchWatchdog>()
     } else {
         options
     };
@@ -384,6 +391,11 @@ cron_trigger!(
     "cron.latency_probes"
 );
 cron_trigger!(CronMatrixPull, JobKind::MatrixPull, "cron.matrix_pull");
+cron_trigger!(
+    CronBatchWatchdog,
+    JobKind::BatchWatchdog,
+    "cron.batch_watchdog"
+);
 cron_trigger!(CronPriceSync, JobKind::PriceSync, "cron.price_sync");
 cron_trigger!(CronCatalogSync, JobKind::CatalogSync, "cron.catalog_sync");
 cron_trigger!(

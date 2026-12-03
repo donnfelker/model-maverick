@@ -22,7 +22,7 @@ pub use webhook::{
 };
 
 /// The alert kinds (closed set; reference Part 3 §4.1, plus Rust `retention_expiring`, the
-/// D51 discovery kinds, and the D49 `matrix_stale`).
+/// D51 discovery kinds, the D49 `matrix_stale`, and the batch watchdog's two kinds).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AlertKind {
@@ -42,6 +42,12 @@ pub enum AlertKind {
     /// Spec §14.4 (D49): a replica has no active matrix bundle, or the active one is more than
     /// 7 days old (warning).
     MatrixStale,
+    /// Bead y7zj.2.4: a scheduled nightly or weekly window has no completed or skipped
+    /// batch by its scheduled time plus the grace (critical). Operator only.
+    NightlyMissed,
+    /// Bead y7zj.2.4: a completed batch's follow-up chain has not reached the drift
+    /// report by its scheduled time plus the grace (warning). Operator only.
+    ChainIncomplete,
 }
 
 impl AlertKind {
@@ -59,6 +65,8 @@ impl AlertKind {
             Self::NewModelAvailable => "new_model_available",
             Self::ModelWithdrawn => "model_withdrawn",
             Self::MatrixStale => "matrix_stale",
+            Self::NightlyMissed => "nightly_missed",
+            Self::ChainIncomplete => "chain_incomplete",
         }
     }
 }

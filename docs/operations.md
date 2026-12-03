@@ -16,8 +16,8 @@ and deployment.
 Set `MAVERICK_ROLE=origin` for the hosted deployment and `MAVERICK_ROLE=replica`
 for a customer install. There is no default. Startup refuses an unset or unknown role.
 
-An origin keeps the corpus and runs the benchmark and discovery jobs, and
-`matrix_export` when `MAVERICK_MATRIX_EXPORT_DIR` is set. A replica registers
+An origin keeps the corpus and runs the benchmark and discovery jobs, the
+`batch_watchdog`, and `matrix_export` when `MAVERICK_MATRIX_EXPORT_DIR` is set. A replica registers
 `catalog_sync`, `latency_probes`, `capture_expiry`, `affinity_prune`, and
 `history_prune`, and `matrix_pull` when `MAVERICK_MATRIX_PULL_URL` is set.
 Its `price_sync` is off unless `MAVERICK_CRON_PRICE_SYNC` has a schedule. Corpus
@@ -217,6 +217,8 @@ logged, but it never blocks or fails the write that created the row.
 | `retention_expiring` | warning | `catalog_sync` | A column's or an execution alias's zero-retention evidence expires within 14 days (spec §4.5). Renew it before it expires: expired evidence reads as `unknown`, and zero-retention tenants then lose that column (D1, D15). |
 | `new_model_available` | info | `model_discovery` and the models refresh (D51) | A provider lists a text model that no catalog column covers. One alert per provider and base id. Enroll it or leave it (see "New models"). |
 | `model_withdrawn` | warning | `model_discovery` and the models refresh (D51) | A non-retired `direct` column's model is no longer in its provider's list. One alert per column. The column keeps its status until you deprecate it. |
+| `nightly_missed` | critical | `batch_watchdog` | A `nightly_smoke` or `weekly_sweep` window has no `completed` or `skipped` batch by its scheduled time plus `MAVERICK_NIGHTLY_GRACE`. A batch still running counts as missed. The subject is `{kind, window}`. One alert per window. See "Batch watchdog". |
+| `chain_incomplete` | warning | `batch_watchdog` | A batch completed, but `drift_report` has not run for it by the same deadline. The subject is `{kind, window, last_step}`: the follow-up stage stamped last, or `none`. One alert per window. |
 
 Read the feed at `GET /internal/v1/alerts?since=&kind=` (internal listener, a bearer token
 from `MAVERICK_INTERNAL_TOKENS`).
@@ -685,8 +687,10 @@ It needs Docker.
 ## Jobs and schedules
 
 The jobs run on graphile_worker, in Postgres (no Redis). The periodic jobs use five-field
-cron expressions evaluated in **UTC**. The workers run inside `maverick serve`: skip them
-with `--api-only`, or run them alone with `--worker-only` (exactly one such process).
+cron expressions evaluated in **UTC**. graphile_worker fires a cron on the worker
+process's local clock, so run the worker with `TZ` unset or `TZ=UTC`. The workers run
+inside `maverick serve`: skip them with `--api-only`, or run them alone with
+`--worker-only` (exactly one such process).
 
 | Job | Default | Variable | What it does |
 |---|---|---|---|
@@ -706,6 +710,7 @@ with `--api-only`, or run them alone with `--worker-only` (exactly one such proc
 | `capture_expiry` | `0 * * * *` | `MAVERICK_CRON_CAPTURE_EXPIRY` | Hard-deletes expired captures. |
 | `affinity_prune` | `5 * * * *` | `MAVERICK_CRON_AFFINITY_PRUNE` | Deletes expired conversation affinity rows (D44). |
 | `history_prune` | `0 5 * * *` | `MAVERICK_CRON_HISTORY_PRUNE` | Enforces the history retention. |
+| `batch_watchdog` | `15 * * * *` | `MAVERICK_CRON_BATCH_WATCHDOG` | Origin only: alerts when a nightly or weekly window of the last 48 hours did not run, or its chain did not finish (see "Batch watchdog"). |
 
 - **Roles (D49):** a replica registers only the jobs listed in "Deployment role". The
   other kinds are never claimed there, even when one is already queued.
@@ -724,6 +729,29 @@ with `--api-only`, or run them alone with `--worker-only` (exactly one such proc
   (default 15 min), and the other jobs under 60 s. Batches get 3 attempts, the other jobs 5.
 - **No lost failure tail (D11):** the failure alert and the follow-up rebuild are written in
   the same transaction that records the batch outcome.
+
+### Batch watchdog
+
+Every hour at :15 (`MAVERICK_CRON_BATCH_WATCHDOG`), the origin's `batch_watchdog`
+checks the `nightly_smoke` and `weekly_sweep` windows that `MAVERICK_CRON_NIGHTLY` and
+`MAVERICK_CRON_WEEKLY` scheduled in the last 48 hours.
+
+- A window is due at its scheduled time plus `MAVERICK_NIGHTLY_GRACE` (default `6h`, at
+  most `24h`). The watchdog does not check a window before it is due.
+- A due window with no `completed` or `skipped` batch raises a critical
+  `nightly_missed`. A batch that is still `running` counts as missed.
+- A due window whose batch completed, but has no `drift_reported_at`, raises a warning
+  `chain_incomplete`. It names the follow-up stage stamped last. A batch with nothing
+  to run completes without a chain, so the watchdog does not check its chain.
+- Each alert kind is written once per window. A night that runs late but finishes
+  before the watchdog's next run raises nothing.
+- A window scheduled before graphile_worker first registered the kind's cron does not
+  count. So a new deployment does not report the nights before it existed.
+- The windows are derived in UTC, like the crons. A worker with another `TZ` fires the
+  crons at local times, and the watchdog then checks the wrong hours.
+
+Both kinds are operator alerts. They name no tenant. To rerun a missed night, use
+`maverick batch run` below.
 
 ### Batch status and reruns (D55)
 
