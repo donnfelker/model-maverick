@@ -542,11 +542,11 @@ appended (retries, chain escalations).
 
 ## History
 
-Five read endpoints, all paginated (see the pagination contract above).
+Seven read endpoints, all paginated (see the pagination contract above).
 Parameters are checked in this order: an unknown name, `limit`, `difficulty`
-(series only), `since`, then the endpoint's own values and the cursor. A
-repeated parameter keeps its first value, and an empty value counts as not
-supplied.
+(series and drift only), `since`, then the endpoint's own values and the
+cursor. A repeated parameter keeps its first value, and an empty value counts
+as not supplied.
 
 ### GET /v1/history/models/{column_id}
 
@@ -680,6 +680,93 @@ ascending within a batch:
   "matrix_version": "2026-07-07"
 }
 ```
+
+### GET /v1/history/drift
+
+`?since=&capability=&difficulty=&column_id=&dimension=&direction=&significant=&limit=&cursor=`
+→ `{"drift": [...], "next_cursor": ..., "matrix_version": ...}`: the nightly
+drift report (system-wide, not tenant-scoped). The `drift_report` job writes
+it after each aggregate rebuild, and after a replica import. A row is one
+measured cell's dimension on one night:
+
+```json
+{
+  "drift": [
+    { "as_of": "2026-12-02", "column_id": "col_01K...", "provider": "anthropic",
+      "model": "claude-sonnet-4-6", "endpoint": "direct",
+      "capability": "structured_extraction", "difficulty": 3,
+      "dimension": "quality", "prev": 0.82, "curr": 0.77,
+      "delta_prev": -0.05, "delta_7d": -0.04, "delta_30d": null, "z": -2.5,
+      "direction": "degraded", "significant": true,
+      "matrix_version": "2026-07-07" }
+  ],
+  "next_cursor": null,
+  "matrix_version": "2026-07-07"
+}
+```
+
+Rows list the newest night first, then by `|z|` descending, then by
+capability, difficulty, column, and dimension. The checks run in this order:
+an unknown name, `limit`, `difficulty` (an integer), `since`, `capability`,
+the difficulty range (1 to 5), `dimension`, `direction`, `significant`, then
+the cursor. Each failure is `422 invalid_request`.
+
+- `since` keeps nights on or after its calendar date. A timestamp uses the
+  date in its own offset, so `2026-12-02T23:00:00-05:00` keeps 2 December.
+- `column_id` matches one column exactly. `dimension` takes the series
+  endpoint's six values. `direction` is `improved`, `degraded`, or `none`.
+  `significant` is exactly `true` or `false`.
+- The values are raw, on the stored scale: quality, pass rate, and ambiguity
+  in [0, 1], latency in milliseconds, and cost in US dollars per run.
+- `prev` and `curr` are the cell's EWMA at its previous point and on the
+  night. `delta_prev` is `curr - prev`. `delta_7d` and `delta_30d` compare
+  `curr` with the mean of the measured points in the 7 and 30 days before the
+  night. Each is `null` when its window has no measured point.
+- `z` is `delta_prev` over the previous point's standard deviation, with a
+  floor per dimension: 0.02 for quality, pass rate, and ambiguity, and 10% of
+  `prev` for latency and cost. A delta is `significant` when the night is
+  measured, `|z|` reaches `MAVERICK_DRIFT_Z` (default 2.0), and
+  `|delta_prev|` reaches the floor.
+- `direction` follows the sign of `delta_prev` and the dimension's sense
+  (lower latency and cost improve). A zero delta is `none`. Each delta has a
+  direction, significant or not.
+- `matrix_version` on a row is the version of the aggregate rows it came
+  from. The top-level `matrix_version` is the engine's current one.
+
+### GET /v1/history/drift/rank-changes
+
+`?since=&capability=&difficulty=&limit=&cursor=` → `{"rank_changes": [...],
+"next_cursor": ..., "matrix_version": ...}`: the nightly rank changes of each
+capability and difficulty, from the same job. It compares the night's ranking
+with the previous day's, in quality mode with engine defaults and no tenant
+policy:
+
+```json
+{
+  "rank_changes": [
+    { "as_of": "2026-12-02", "capability": "structured_extraction",
+      "difficulty": 3, "kind": "leader_changed", "column_id": "col_01K...B",
+      "from_rank": 1, "to_rank": 0, "other_column_id": "col_01K...A" }
+  ],
+  "next_cursor": null,
+  "matrix_version": "2026-07-07"
+}
+```
+
+Rows list the newest night first, then by capability, difficulty, kind, and
+column. The parameters mean what they do on `GET /v1/history/drift` and are
+checked in the same order. Any other name is an unknown parameter. Ranks are
+zero based over the full ranking.
+
+- `leader_changed` with a new leader: `column_id` is the new leader, with its
+  previous rank in `from_rank` (`null` when it was not ranked) and `to_rank`
+  0. `other_column_id` is the old leader, or `null` for a first leader.
+- `leader_changed` with no leader left: `column_id` is the old leader,
+  `from_rank` is 0, and `to_rank` and `other_column_id` are `null`.
+- `rank_moved`: the column entered or left the top `MAVERICK_DRIFT_TOP_K`
+  (default 3). A `null` rank means the column was absent, retired, or
+  unmeasured that night. A move within the top K, or entirely outside it, is
+  not a row. `other_column_id` is `null`.
 
 ## Tenant configuration
 
@@ -1434,7 +1521,25 @@ history endpoints' order: an unknown parameter, `limit`, `since`, `kind`,
 ```
 
 `GET /internal/v1/batches/{id}` returns one batch, the same object as a list
-entry. An unknown id, or the id of another job kind's lease row, is
+entry. Once the batch's drift report has run, the detail also has a `drift`
+block after `chain`:
+
+```json
+"drift": { "night": "2026-12-06", "significant_improved": 2,
+           "significant_degraded": 1, "leader_changes": 1 }
+```
+
+`night` is the night the report covered. For a `nightly_smoke` batch it is the
+window. A `weekly_sweep` window is an ISO week, so the block is where its night
+shows. The counts are the night's significant `improved` and `degraded` rows in
+`GET /v1/history/drift` and its `leader_changed` rows in
+`GET /v1/history/drift/rank-changes`. They are read when the request is
+served, so on a Sunday the nightly and the weekly batch show the same counts:
+the night's latest report. The block is absent while `chain.drift_reported_at`
+is `null`, and on a batch stamped before the night was recorded. A list entry
+never has it.
+
+An unknown id, or the id of another job kind's lease row, is
 `404 not_found` (`batch <id> does not exist`, details `{"batch_id"}`).
 
 The fields:

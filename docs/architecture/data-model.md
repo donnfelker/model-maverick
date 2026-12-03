@@ -23,6 +23,7 @@ Migrations live in `crates/maverick-store/migrations/` and run in order through 
 | `0013_batch_ledger.sql` | Batch run counts, spend, refusals, and chain timestamps. |
 | `0014_api_key_scope.sql` | API key scopes: `api_keys.scope` is `full` (default) or `read` (D53). |
 | `0016_drift.sql` | The nightly drift results: `drift_deltas` and `drift_rank_changes`. |
+| `0017_batch_drift_night.sql` | `batches.drift_night`: the night each batch's drift report covered. |
 
 `maverick migrate` runs these, then runs `graphile_worker`'s own migrations on the same database.
 
@@ -74,10 +75,11 @@ The nightly smoke and weekly sweep rows carry the measurement ledger. Other job 
 | `judge_usd` | Sum of returned judge token usage priced with the catalog snapshot read before each call. A malformed judge reply still counts. A provider error with no usage has no known cost. This field is separate from the G8 cap calculation. |
 | `refusal_reason` | `spend_refusal` when the guard refuses the batch. The window is `skipped`. |
 | `rebuilt_at`, `regression_scanned_at`, `calibrated_at`, `drift_reported_at`, `exported_at` | First successful completion of each follow-up on the original benchmark row. Database stages stamp in their result transaction. Export stamps after immutable publication succeeds. Drift stamps are reserved for the drift job. |
+| `drift_night` | The night the drift report covered, set with `drift_reported_at`, and the first one is kept. A weekly sweep's window is an ISO week, so this is the only stored copy of its night. Older rows have no value. |
 
 Counts and actual spend start at zero. The migration does not backfill older completed batches. Each completion transaction refreshes totals from persisted runs, so a resumed delivery cannot double count them. Judge costs accrue when replies arrive, before grading parses them. A failed grading can run again and incur another judge cost. Reads use `get_batch_by_id` or `get_batch`; `list_batches` has kind, status, and since filters and a descending `(created_at, id)` keyset for the API pagination contract.
 
-The `drift_report` job writes a night with `drift::replace_night`. It deletes and inserts the night's rows in both tables in one transaction (a savepoint inside the caller's transaction), so a rerun leaves the same rows. `list_deltas` orders by night descending, then `|z|` descending, then capability, tier, column, and dimension. `list_rank_changes` orders by night descending, then capability, tier, kind, and column. Both use a keyset for the API pagination contract. `night_summary` counts a night's deltas, significant improvements and degradations, leader changes, and moves. `history_prune` never deletes either table.
+The `drift_report` job writes a night with `drift::replace_night`. It deletes and inserts the night's rows in both tables in one transaction (a savepoint inside the caller's transaction), so a rerun leaves the same rows. `list_deltas` orders by night descending, then `|z|` descending, then capability, tier, column, and dimension. `list_rank_changes` orders by night descending, then capability, tier, kind, and column. Both use a keyset for the API pagination contract. `night_summary` counts a night's deltas, significant improvements and degradations, leader changes, and moves. `batch_night` reads a stamped batch's `drift_night`, and the batch API's drift block counts that night. `history_prune` never deletes either table.
 
 ## Compile-time checked queries and offline mode
 

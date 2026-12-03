@@ -171,6 +171,14 @@ const ENDPOINTS: &[Endpoint] = &[
         "",
         true,
     ),
+    public("GET", "/v1/history/drift", "/v1/history/drift", "", true),
+    public(
+        "GET",
+        "/v1/history/drift/rank-changes",
+        "/v1/history/drift/rank-changes",
+        "",
+        true,
+    ),
     public(
         "POST",
         "/v1/debug/capture-windows",
@@ -542,6 +550,8 @@ const READ_KEY_ROUTES: &[(&str, &str, bool)] = &[
     ("GET", "/v1/history/recommendations/{id}", true),
     ("GET", "/v1/history/outcomes", true),
     ("GET", "/v1/history/calibration", true),
+    ("GET", "/v1/history/drift", true),
+    ("GET", "/v1/history/drift/rank-changes", true),
     ("POST", "/v1/debug/capture-windows", false),
     ("DELETE", "/v1/debug/capture-windows/{id}", false),
     ("POST", "/v1/debug/replay/{capture_id}", false),
@@ -906,6 +916,8 @@ const REQUIRED: &[(&str, u16, &str)] = &[
     // The batch ledger (gap plan §3.1, bead model-maverick-y7zj.2.2).
     ("GET /internal/v1/batches", 422, "invalid_request"),
     ("GET /internal/v1/batches/{id}", 404, "not_found"),
+    ("GET /v1/history/drift", 422, "invalid_request"),
+    ("GET /v1/history/drift/rank-changes", 422, "invalid_request"),
 ];
 
 /// Pairs the recording does not hold, each with its Rust test.
@@ -1091,6 +1103,20 @@ const RUST: &[(&str, u16, &str, &str, &str)] = &[
         "not_found",
         "batches_api.rs",
         "an_unknown_id_or_another_job_kind_is_404",
+    ),
+    (
+        "GET /v1/history/drift",
+        422,
+        "invalid_request",
+        "drift_history.rs",
+        "bad_parameters_are_422_invalid_request_in_the_history_order",
+    ),
+    (
+        "GET /v1/history/drift/rank-changes",
+        422,
+        "invalid_request",
+        "drift_history.rs",
+        "bad_parameters_are_422_invalid_request_in_the_history_order",
     ),
 ];
 

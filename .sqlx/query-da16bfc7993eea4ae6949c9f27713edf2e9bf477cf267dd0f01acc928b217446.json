@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select drift_night from batches where id = $1 and drift_reported_at is not null",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "drift_night",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "batches",
+            "name": "drift_night"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "da16bfc7993eea4ae6949c9f27713edf2e9bf477cf267dd0f01acc928b217446"
+}

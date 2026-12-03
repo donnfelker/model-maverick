@@ -473,6 +473,14 @@ async fn stamped(pool: &PgPool, batch: &str) -> bool {
         .expect("batch row")
 }
 
+/// The night recorded on a stamped batch (bead y7zj.3.7), as `YYYY-MM-DD`.
+async fn batch_night(pool: &PgPool, batch: &str) -> Option<String> {
+    drift::batch_night(pool, batch)
+        .await
+        .expect("batch night")
+        .map(|night| night.to_string())
+}
+
 fn with_batch(rows: Vec<DeltaRow>, batch: Option<&str>) -> Vec<(DeltaRow, Option<String>, String)> {
     rows.into_iter()
         .map(|row| (row, batch.map(str::to_owned), "v1".to_owned()))
@@ -538,6 +546,7 @@ async fn an_origin_night_writes_the_hand_computed_rows_and_stamps_its_batch() {
     // Night 1 has no rows: only night 2 was reported.
     assert!(deltas(&pool, NIGHT_1).await.is_empty());
     assert!(stamped(&pool, "bat_2").await);
+    assert_eq!(batch_night(&pool, "bat_2").await.as_deref(), Some(NIGHT_2));
     let lease_status: String = sqlx::query_scalar(
         "select status from batches where kind = 'drift_report' and batch_window = 'bat_2'",
     )
@@ -586,6 +595,10 @@ async fn reruns_replace_the_night_and_a_finished_batch_is_a_no_op() {
     );
     assert_eq!(ranks(&pool, NIGHT_2).await, night_2_coding_ranks());
     assert!(stamped(&pool, "bat_r").await && stamped(&pool, "bat_rw").await);
+    // Both Sunday batches record the night, though the weekly window is a week.
+    for batch in ["bat_r", "bat_rw"] {
+        assert_eq!(batch_night(&pool, batch).await.as_deref(), Some(NIGHT_2));
+    }
 
     // col_c rises to 0.75: its delta is +0.25 (z 4), and the ranking is b, c, d, a. col_a
     // leaves the top 3, col_d enters it, and col_c moves inside it (no event).
@@ -663,6 +676,10 @@ async fn an_empty_night_completes_with_no_rows() {
         })
     );
     assert!(stamped(&pool, "bat_e").await);
+    assert_eq!(
+        batch_night(&pool, "bat_e").await.as_deref(),
+        Some("2030-07-01")
+    );
     assert!(deltas(&pool, NIGHT_2).await.is_empty());
     db.close().await;
 }

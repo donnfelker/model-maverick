@@ -18,7 +18,7 @@ use maverick_domain::keys;
 use tower::ServiceExt;
 
 /// Every public route (spec Appendix A), with one method each, and a path no route serves.
-const PUBLIC: [(&str, &str); 22] = [
+const PUBLIC: [(&str, &str); 24] = [
     ("GET", "/up"),
     ("GET", "/v1/config/pools"),
     ("PUT", "/v1/config/weights"),
@@ -33,6 +33,8 @@ const PUBLIC: [(&str, &str); 22] = [
     ("GET", "/v1/history/recommendations/rec_1"),
     ("GET", "/v1/history/outcomes"),
     ("GET", "/v1/history/calibration"),
+    ("GET", "/v1/history/drift"),
+    ("GET", "/v1/history/drift/rank-changes"),
     ("POST", "/v1/debug/capture-windows"),
     ("DELETE", "/v1/debug/capture-windows/cw_1"),
     ("POST", "/v1/debug/replay/cap_1"),

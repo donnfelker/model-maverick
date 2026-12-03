@@ -45,6 +45,9 @@ use sqlx::PgPool;
 use crate::health::rfc3339_nano;
 use crate::{ApiError, ApiState, ErrorCode, Identity, internal_error, not_found};
 
+/// `GET /v1/history/drift` and `/drift/rank-changes` (bead y7zj.3.7), on these helpers.
+pub(crate) mod drift;
+
 /// The page size when `limit` is not supplied.
 const DEFAULT_LIMIT: i32 = 50;
 /// The largest page.

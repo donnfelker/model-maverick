@@ -1,6 +1,6 @@
 //! `GET /internal/v1/batches` and `GET /internal/v1/batches/{id}` (gap plan §3.1; bead
 //! model-maverick-y7zj.2.2) on real Postgres: paging, filters, the rendered ledger, each
-//! 422, the 404s, and a replica's empty page.
+//! 422, the 404s, a replica's empty page, and the detail's drift block (bead y7zj.3.7).
 
 use std::sync::{Arc, LazyLock};
 
@@ -15,7 +15,10 @@ use maverick_api::{
 use maverick_config::Role;
 use maverick_domain::history;
 use maverick_domain::keys;
-use maverick_store::MIGRATOR;
+use maverick_store::batches::{self, ChainStage};
+use maverick_store::catalog::{self, NewModelColumn};
+use maverick_store::drift::{self, DriftNight, NewDriftDelta, NewDriftRankChange};
+use maverick_store::{JsonRawValue, MIGRATOR};
 use maverick_testdb::Schema;
 use serde_json::Value;
 use sqlx::PgPool;
@@ -436,6 +439,211 @@ async fn a_replica_lists_an_empty_page() {
         (200, "{\"batches\":[],\"next_cursor\":null}\n".to_owned())
     );
     assert_eq!(get(&seam, "/internal/v1/batches/job_pull").await.0, 404);
+    pool.close().await;
+    db.close().await;
+}
+
+async fn seed_column(pool: &PgPool, id: &str) {
+    let empty = || JsonRawValue::from_string("{}".to_owned()).unwrap();
+    catalog::create_model_column(
+        pool,
+        &NewModelColumn {
+            id,
+            provider: "anthropic",
+            model_id: id,
+            endpoint: "direct",
+            settings: &empty(),
+            status: "active",
+            pricing: &empty(),
+            quality_source_column_id: None,
+            cold_start_until: None,
+            deprecation_date: None,
+            execution_aliases: None,
+            retention_mode: None,
+            retention_verified_at: None,
+            retention_valid_until: None,
+            retention_source: None,
+            execution_alias_retention: None,
+            param_constraints: None,
+        },
+    )
+    .await
+    .unwrap();
+}
+
+fn delta(column: &str, dimension: &str, direction: &str, significant: bool) -> NewDriftDelta {
+    NewDriftDelta {
+        model_column_id: column.to_owned(),
+        capability: "factual_qa".to_owned(),
+        difficulty_tier: 2,
+        dimension: dimension.to_owned(),
+        prev: 0.5,
+        curr: 0.5,
+        delta_prev: 0.0,
+        delta_7d: None,
+        delta_30d: None,
+        z: 0.0,
+        direction: direction.to_owned(),
+        significant,
+        matrix_version: "v1".to_owned(),
+    }
+}
+
+fn rank(kind: &str, column: &str) -> NewDriftRankChange {
+    NewDriftRankChange {
+        capability: "factual_qa".to_owned(),
+        difficulty_tier: 2,
+        kind: kind.to_owned(),
+        model_column_id: column.to_owned(),
+        from_rank: None,
+        to_rank: Some(0),
+        other_column_id: None,
+        matrix_version: "v1".to_owned(),
+    }
+}
+
+/// Stamps `drift_reported_at` the way the drift_report job does, with the night when the
+/// row is newer than migration 0017.
+async fn report(pool: &PgPool, id: &str, night: Option<&str>) {
+    let mut tx = pool.begin().await.unwrap();
+    assert!(
+        batches::stamp_chain(&mut *tx, id, ChainStage::DriftReport)
+            .await
+            .unwrap()
+    );
+    if let Some(night) = night {
+        assert!(
+            drift::set_batch_night(&mut *tx, id, night.parse().unwrap())
+                .await
+                .unwrap()
+        );
+    }
+    tx.commit().await.unwrap();
+}
+
+async fn detail(seam: &Router, id: &str) -> (Value, String) {
+    let (status, body) = get(seam, &format!("/internal/v1/batches/{id}")).await;
+    assert_eq!(status, 200, "{id}: {body}");
+    (serde_json::from_str(&body).unwrap(), body)
+}
+
+/// Bead y7zj.3.7: the detail's `drift` block has the counts of the night the batch's drift
+/// report covered, after `chain`. It is absent until the report has run, and on a row
+/// stamped before the night was recorded. A list entry never has it.
+#[tokio::test]
+async fn the_detail_has_the_drift_counts_of_the_reported_night() {
+    let Some(db) = maverick_testdb::database(&SCHEMA).await else {
+        return;
+    };
+    let pool = db.pool().await;
+    for column in ["col_a", "col_b"] {
+        seed_column(&pool, column).await;
+    }
+    // Sunday 2026-12-06: the nightly and the weekly batch report the same night. Its
+    // significant changes are one improvement and one degradation (the third delta is
+    // not significant), with one leader change and one move. The night before has one
+    // significant improvement and one leader change.
+    let mut conn = pool.acquire().await.unwrap();
+    for (night, deltas, rank_changes) in [
+        (
+            "2026-12-06",
+            vec![
+                delta("col_a", "quality", "improved", true),
+                delta("col_b", "quality", "degraded", true),
+                delta("col_a", "pass_rate", "degraded", false),
+            ],
+            vec![rank("leader_changed", "col_a"), rank("rank_moved", "col_b")],
+        ),
+        (
+            "2026-12-05",
+            vec![delta("col_b", "quality", "improved", true)],
+            vec![rank("leader_changed", "col_b")],
+        ),
+    ] {
+        drift::replace_night(
+            &mut conn,
+            &DriftNight {
+                as_of: night.parse().unwrap(),
+                batch_id: None,
+                deltas: &deltas,
+                rank_changes: &rank_changes,
+            },
+        )
+        .await
+        .unwrap();
+    }
+    drop(conn);
+    for (id, kind, window, created) in [
+        (
+            "bat_sun",
+            "nightly_smoke",
+            "2026-12-06",
+            "2026-12-06T07:00:00Z",
+        ),
+        // A weekly window is a week: only the stored night says which night it counts.
+        (
+            "bat_week",
+            "weekly_sweep",
+            "2026-W49",
+            "2026-12-06T09:00:00Z",
+        ),
+        (
+            "bat_sat",
+            "nightly_smoke",
+            "2026-12-05",
+            "2026-12-05T07:00:00Z",
+        ),
+        (
+            "bat_old",
+            "nightly_smoke",
+            "2026-12-04",
+            "2026-12-04T07:00:00Z",
+        ),
+        (
+            "bat_new",
+            "nightly_smoke",
+            "2026-12-07",
+            "2026-12-07T07:00:00Z",
+        ),
+    ] {
+        lease(&pool, id, kind, window, "completed", created).await;
+    }
+    report(&pool, "bat_sun", Some("2026-12-06")).await;
+    report(&pool, "bat_week", Some("2026-12-06")).await;
+    report(&pool, "bat_sat", Some("2026-12-05")).await;
+    // A rerun keeps the first night, as the chain stamp keeps its first time.
+    report(&pool, "bat_sat", Some("2026-12-06")).await;
+    // Stamped before the night was recorded.
+    report(&pool, "bat_old", None).await;
+    let seam = seam(&pool, Role::Origin);
+
+    let sunday = r#","drift":{"night":"2026-12-06","significant_improved":1,"significant_degraded":1,"leader_changes":1}}"#;
+    for id in ["bat_sun", "bat_week"] {
+        let (value, body) = detail(&seam, id).await;
+        assert!(body.ends_with(&format!("{sunday}\n")), "{id}: {body}");
+        assert!(value["chain"]["drift_reported_at"].is_string(), "{id}");
+    }
+    let (_, body) = detail(&seam, "bat_sat").await;
+    assert!(
+        body.ends_with(
+            "\"drift\":{\"night\":\"2026-12-05\",\"significant_improved\":1,\"significant_degraded\":0,\"leader_changes\":1}}\n"
+        ),
+        "{body}"
+    );
+    for id in ["bat_old", "bat_new"] {
+        let (value, body) = detail(&seam, id).await;
+        assert!(value.get("drift").is_none(), "{id}: {body}");
+        assert!(
+            body.ends_with("}}\n") && !body.contains("\"drift\""),
+            "{id}"
+        );
+    }
+    let (status, list) = get(&seam, "/internal/v1/batches").await;
+    assert_eq!(status, 200);
+    let list: Value = serde_json::from_str(&list).unwrap();
+    let entries = list["batches"].as_array().unwrap();
+    assert_eq!(entries.len(), 5);
+    assert!(entries.iter().all(|entry| entry.get("drift").is_none()));
     pool.close().await;
     db.close().await;
 }

@@ -289,6 +289,8 @@ async fn cold_start_then_import_matches_the_origin_and_reports_the_bundle_on_eve
         "/v1/history/recommendations",
         "/v1/history/outcomes",
         "/v1/history/calibration",
+        "/v1/history/drift",
+        "/v1/history/drift/rank-changes",
         "/v1/history/models/high?capability=factual_qa&dimension=quality",
     ] {
         assert_eq!(

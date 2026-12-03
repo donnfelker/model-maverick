@@ -17,7 +17,7 @@
 //!
 //! `drift::replace_night` writes the night, so a rerun leaves the same rows. The reads,
 //! the writes, the lease completion, and the origin batch's `drift_reported_at` stamp
-//! commit in one transaction that holds a per-night advisory lock. Sunday's nightly and
+//! and `drift_night` commit in one transaction that holds a per-night advisory lock. Sunday's nightly and
 //! weekly batches rebuild the same night, so each runs its own report; the lock keeps
 //! them from interleaving, and the last one reads both rebuilds.
 
@@ -151,6 +151,8 @@ pub async fn drift_report(
         .ok_or_else(|| DriftReportError::LeaseLost(lease.id().to_owned()))?;
     if let Some(batch_id) = &args.batch_id {
         batches::stamp_chain(&mut *tx, batch_id, batches::ChainStage::DriftReport).await?;
+        // A weekly batch's window is a week, so its night is kept here (bead y7zj.3.7).
+        drift::set_batch_night(&mut *tx, batch_id, night).await?;
     }
     tx.commit().await?;
 

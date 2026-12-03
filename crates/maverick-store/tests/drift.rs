@@ -1,6 +1,7 @@
 //! Bead y7zj.3.5: the drift tables on real Postgres. A night is replaced whole and in
 //! one transaction, the lists page through a stable keyset, and the night summary counts
-//! by hand. The expected orders and counts below are worked out by hand from the seed.
+//! by hand. The expected orders and counts below are worked out by hand from the seed. A
+//! batch keeps the night its drift report covered (bead y7zj.3.7).
 
 use std::sync::LazyLock;
 
@@ -1073,6 +1074,86 @@ async fn a_full_night_writes_in_one_statement_per_table() {
             .expect("summary")
             .deltas,
         216
+    );
+    pool.close().await;
+    db.close().await;
+}
+
+/// Bead y7zj.3.7: `batches.drift_night` keeps the first report's night, like the chain
+/// stamp, and reads back only once `drift_reported_at` is stamped.
+#[tokio::test]
+async fn a_batch_keeps_its_first_drift_night_once_stamped() {
+    let Some(db) = maverick_testdb::database(&SCHEMA).await else {
+        return;
+    };
+    let pool = db.pool().await;
+    sqlx::query(
+        "insert into batches (id, kind, batch_window, status) values
+             ('bat_w', 'weekly_sweep', '2026-W45', 'completed'),
+             ('bat_n', 'nightly_smoke', '2026-11-07', 'completed')",
+    )
+    .execute(&pool)
+    .await
+    .expect("batch rows");
+    let stamp = |id: &'static str| {
+        let pool = pool.clone();
+        async move {
+            maverick_store::batches::stamp_chain(
+                &pool,
+                id,
+                maverick_store::batches::ChainStage::DriftReport,
+            )
+            .await
+            .expect("stamp")
+        }
+    };
+
+    assert_eq!(
+        drift::batch_night(&pool, "bat_w").await.expect("read"),
+        None
+    );
+    assert!(
+        drift::set_batch_night(&pool, "bat_w", night(8))
+            .await
+            .expect("set")
+    );
+    // Not stamped yet: the night stays hidden.
+    assert_eq!(
+        drift::batch_night(&pool, "bat_w").await.expect("read"),
+        None
+    );
+    assert!(stamp("bat_w").await);
+    assert_eq!(
+        drift::batch_night(&pool, "bat_w").await.expect("read"),
+        Some(night(8))
+    );
+    // A rerun keeps the first night.
+    assert!(
+        drift::set_batch_night(&pool, "bat_w", night(9))
+            .await
+            .expect("set")
+    );
+    assert_eq!(
+        drift::batch_night(&pool, "bat_w").await.expect("read"),
+        Some(night(8))
+    );
+    // A row stamped with no night (older than migration 0017) reads none.
+    assert!(stamp("bat_n").await);
+    assert_eq!(
+        drift::batch_night(&pool, "bat_n").await.expect("read"),
+        None
+    );
+    // A missing row.
+    assert!(
+        !drift::set_batch_night(&pool, "bat_missing", night(8))
+            .await
+            .expect("set")
+    );
+    assert_eq!(
+        drift::batch_night(&pool, "bat_missing")
+            .await
+            .expect("read"),
+        None
     );
     pool.close().await;
     db.close().await;

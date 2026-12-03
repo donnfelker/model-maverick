@@ -453,6 +453,40 @@ pub async fn night_summary<'e>(
     .await
 }
 
+/// Records the night a batch's drift report covered (`batches.drift_night`, bead
+/// y7zj.3.7). Like the `drift_reported_at` stamp it goes with, the first report's night
+/// is kept. Returns false for a missing batch row.
+pub async fn set_batch_night<'e>(
+    db: impl PgExecutor<'e>,
+    batch_id: &str,
+    night: NaiveDate,
+) -> sqlx::Result<bool> {
+    let result = sqlx::query!(
+        "update batches set drift_night = coalesce(drift_night, $2) where id = $1",
+        batch_id,
+        night
+    )
+    .execute(db)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// The night a batch's drift report covered, once the report has stamped the batch.
+/// `None` for a missing row, a batch with no report yet, or a row stamped before the
+/// night was recorded.
+pub async fn batch_night<'e>(
+    db: impl PgExecutor<'e>,
+    batch_id: &str,
+) -> sqlx::Result<Option<NaiveDate>> {
+    let night = sqlx::query_scalar!(
+        "select drift_night from batches where id = $1 and drift_reported_at is not null",
+        batch_id
+    )
+    .fetch_optional(db)
+    .await?;
+    Ok(night.flatten())
+}
+
 // ---- The drift_report job's inputs (bead y7zj.3.6) ----
 
 /// One stored aggregate of a cell dimension, for the delta math.

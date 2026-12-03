@@ -11,6 +11,9 @@
 //! endpoint is refused. Its parameters are checked in the history endpoints' order: an
 //! unknown name, `limit`, `since`, `kind`, `status`, then `cursor`. A repeated name keeps
 //! its first value, and an empty value is not supplied.
+//!
+//! The detail is a list entry plus, once the batch's drift report has run, a `drift`
+//! block with that night's significant changes and leader changes (bead y7zj.3.7).
 
 use axum::body::Body;
 use axum::extract::{Path, Request, State};
@@ -21,7 +24,8 @@ use maverick_domain::gojson::JsonValue;
 use maverick_domain::history::{self, INVALID_CURSOR, INVALID_CURSOR_PARAMETER};
 use maverick_jobs::JobKind;
 use maverick_store::batches::{self, Batch, BatchCursor, BatchPageQuery};
-use maverick_store::{Decimal, is_not_found};
+use maverick_store::{Decimal, drift, is_not_found};
+use sqlx::PgPool;
 
 use super::{
     Handled, form_pairs, json, object, optional_string, optional_time, parse_since, pool_of,
@@ -107,12 +111,38 @@ async fn detail(api: &ApiState, id: &str) -> Handled {
     let db = pool_of(api)?;
     match batches::get_batch_by_id(db, id).await {
         Ok(batch) if batch_kinds().contains(&batch.kind.as_str()) => {
-            Ok(json(StatusCode::OK, &entry(&batch)))
+            let mut body = entry(&batch);
+            if let (Some(block), JsonValue::Object(members)) =
+                (drift_block(db, &batch).await?, &mut body)
+            {
+                members.push(("drift".to_owned(), block));
+            }
+            Ok(json(StatusCode::OK, &body))
         }
         Ok(_) => Err(missing(id).into()),
         Err(error) if is_not_found(&error) => Err(missing(id).into()),
         Err(error) => Err(error.into()),
     }
+}
+
+/// The detail's `drift` block (bead y7zj.3.7): the counts of the night that the batch's
+/// drift report covered. `None` until that report has stamped the batch, and for a batch
+/// stamped before the night was recorded (migration 0017).
+async fn drift_block(db: &PgPool, batch: &Batch) -> Result<Option<JsonValue>, sqlx::Error> {
+    if batch.drift_reported_at.is_none() {
+        return Ok(None);
+    }
+    let Some(night) = drift::batch_night(db, &batch.id).await? else {
+        return Ok(None);
+    };
+    let summary = drift::night_summary(db, night).await?;
+    let count = |value: i64| JsonValue::Number(value.to_string());
+    Ok(Some(object(vec![
+        ("night", string(&night.format("%Y-%m-%d").to_string())),
+        ("significant_improved", count(summary.significant_improved)),
+        ("significant_degraded", count(summary.significant_degraded)),
+        ("leader_changes", count(summary.leader_changes)),
+    ])))
 }
 
 /// `404 not_found`, `batch <id> does not exist`. A lease row of another job kind is the

@@ -216,6 +216,8 @@ const ADDED: &[&str] = &[
     "index drift_rank_changes_as_of_capability CREATE INDEX \
      drift_rank_changes_as_of_capability ON public.drift_rank_changes USING btree (as_of \
      DESC, capability)",
+    // 0017_batch_drift_night.sql (bead y7zj.3.7)
+    "column batches.drift_night date null",
 ];
 
 /// Catalog entries that the additive migrations replace.

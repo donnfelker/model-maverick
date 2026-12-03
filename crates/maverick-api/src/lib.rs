@@ -1072,6 +1072,14 @@ fn public_v1_router(state: AuthState, api: ApiState) -> Router {
             any(history::calibration_handler).with_state(api.clone()),
         )
         .route(
+            "/history/drift",
+            any(history::drift::deltas_handler).with_state(api.clone()),
+        )
+        .route(
+            "/history/drift/rank-changes",
+            any(history::drift::rank_changes_handler).with_state(api.clone()),
+        )
+        .route(
             "/debug/capture-windows",
             any(debug::windows_handler).with_state(api.clone()),
         )
