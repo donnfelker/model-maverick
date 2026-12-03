@@ -7,7 +7,13 @@ all-features = true
 [advisories]
 unmaintained = "workspace"
 yanked = "deny"
-ignore = []
+ignore = [
+    # chrono is unmaintained and has no patched release. Ten workspace crates use it
+    # directly, and so do sqlx, graphile_worker, schemars, and rmcp, so it cannot be
+    # dropped yet. Bead model-maverick-fzgk tracks the move to jiff or time once those
+    # dependencies allow it. This is an unmaintained notice, not a vulnerability.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; no safe upgrade; migration tracked in model-maverick-fzgk" },
+]
 
 [licenses]
 confidence-threshold = 0.8

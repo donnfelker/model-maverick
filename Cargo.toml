@@ -102,7 +102,7 @@ unicode-general-category = "1.1"
 unicode-script = "0.5"
 
 # --- MCP ---
-rmcp = { version = "3.5", features = ["server", "macros", "transport-io"] }
+rmcp = { version = "3.9", features = ["server", "macros", "transport-io"] }
 
 # --- telemetry ---
 tracing = "0.1"
