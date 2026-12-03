@@ -45,7 +45,7 @@ Each batch has one row in `batches` for its kind and window (D10). The batch job
 - the projected, actual, and judge spend;
 - one stamp per follow-up stage: `rebuilt_at`, `regression_scanned_at`, `calibrated_at`, `drift_reported_at`, and `exported_at` on an origin that exports.
 
-The operator reads the ledger with `maverick batch status` and `GET /internal/v1/batches`. The hourly `batch_watchdog` reads it too. It raises `nightly_missed` when a due window has no `completed` or `skipped` batch, and `chain_incomplete` when a completed batch has no `drift_reported_at`. The `maverick.batch.*` OTel metrics come from the row when the batch finishes, and the chain lag when `drift_report` stamps it. See "Nightly runs" in `docs/operations.md` for the routine.
+The operator reads the ledger with `maverick batch status` and `GET /internal/v1/batches`. The hourly `batch_watchdog` reads it too. It raises `nightly_missed` when a due window has no `completed` or `skipped` batch, and `chain_incomplete` when a completed batch is missing a chain stamp (rebuild, regression scan, calibration, drift report, and the export when the origin exports). The `maverick.batch.*` OTel metrics come from the row when the batch finishes, and the chain lag when `drift_report` stamps it. See "Nightly runs" in `docs/operations.md` for the routine.
 
 ## The runner
 

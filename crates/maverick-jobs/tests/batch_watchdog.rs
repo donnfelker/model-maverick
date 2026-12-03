@@ -1,6 +1,7 @@
 //! `batch_watchdog` (bead y7zj.2.4) on Postgres: a missed night alerts once, a late but
-//! completed night does not alert, a stalled chain alerts `chain_incomplete` once, and the
-//! windows before graphile_worker knew a crontab do not count.
+//! completed night does not alert, a stalled chain alerts `chain_incomplete` once, any
+//! unstamped chain stage counts (bead y7zj.2.9), and the windows before graphile_worker
+//! knew a crontab do not count.
 //!
 //! The schedules are the defaults: `nightly_smoke` at `0 3 * * *` and `weekly_sweep` at
 //! `0 4 * * 0`, with a 6 h grace. 2030-06-09 is a Sunday (ISO week 23). At Monday
@@ -67,6 +68,11 @@ impl Counter {
 }
 
 fn config(counter: &Arc<Counter>) -> BatchWatchdogConfig {
+    exporting(counter, false)
+}
+
+/// The config of an origin that exports a matrix bundle after each rebuild, or not.
+fn exporting(counter: &Arc<Counter>, exports: bool) -> BatchWatchdogConfig {
     BatchWatchdogConfig {
         schedules: vec![
             (
@@ -79,6 +85,7 @@ fn config(counter: &Arc<Counter>) -> BatchWatchdogConfig {
             ),
         ],
         grace: Duration::from_secs(6 * 60 * 60),
+        exports,
         notifier: Some(Arc::clone(counter) as Arc<dyn AlertNotifier>),
     }
 }
@@ -126,6 +133,7 @@ async fn stamp(pool: &PgPool, id: &str, column: &str, at: &str) {
         "regression_scanned_at" => "update batches set regression_scanned_at = $2 where id = $1",
         "calibrated_at" => "update batches set calibrated_at = $2 where id = $1",
         "drift_reported_at" => "update batches set drift_reported_at = $2 where id = $1",
+        "exported_at" => "update batches set exported_at = $2 where id = $1",
         other => panic!("no stamp {other}"),
     };
     sqlx::query(sql)
@@ -359,9 +367,9 @@ async fn a_stalled_chain_alerts_chain_incomplete_once() {
         vec![(
             "warning".to_owned(),
             json!({"kind": "nightly_smoke", "window": "2030-06-10", "last_step": "regression_scan"}),
-            "nightly_smoke 2030-06-10: batch bat_a completed, but its chain stopped after \
-             regression_scan: drift_report has not run by 2030-06-10T09:00:00Z \
-             (scheduled 2030-06-10T03:00:00Z)"
+            "nightly_smoke 2030-06-10: batch bat_a completed, but its chain is incomplete: \
+             drift_report has not run by 2030-06-10T09:00:00Z (scheduled \
+             2030-06-10T03:00:00Z; the last stage stamped is regression_scan)"
                 .to_owned(),
         )]
     );
@@ -382,6 +390,134 @@ async fn a_stalled_chain_alerts_chain_incomplete_once() {
     assert_eq!(done, report(2, 0, 0));
     assert_eq!(alerts(&pool, "chain_incomplete").await.len(), 1);
     assert_eq!(counter.count(), 1);
+    pool.close().await;
+    db.close().await;
+}
+
+/// Bead y7zj.2.9: every chain stage counts, not only `drift_report`. A completed batch
+/// whose `drift_report` ran but whose `regression_scan` (or `calibration_score`) did not
+/// raises one `chain_incomplete` after the grace. On an origin that exports, a missing
+/// `exported_at` counts too, and a fully stamped batch raises none.
+#[tokio::test]
+async fn any_unstamped_chain_stage_alerts_chain_incomplete() {
+    let Some(db) = maverick_testdb::database(&SCHEMA).await else {
+        return;
+    };
+    let pool = db.pool().await;
+    known_long_ago(&pool).await;
+    // 2030-06-10: drift_report ran, regression_scan did not.
+    seed(
+        &pool,
+        "bat_r",
+        "nightly_smoke",
+        "2030-06-10",
+        "completed",
+        4,
+    )
+    .await;
+    for (column, at) in [
+        ("completed_at", "2030-06-10T03:50:00Z"),
+        ("rebuilt_at", "2030-06-10T04:00:00Z"),
+        ("calibrated_at", "2030-06-10T04:02:00Z"),
+        ("drift_reported_at", "2030-06-10T04:10:00Z"),
+    ] {
+        stamp(&pool, "bat_r", column, at).await;
+    }
+    // 2030-06-11: regression_scan and drift_report ran, calibration_score did not.
+    seed(
+        &pool,
+        "bat_c",
+        "nightly_smoke",
+        "2030-06-11",
+        "completed",
+        4,
+    )
+    .await;
+    for (column, at) in [
+        ("completed_at", "2030-06-11T03:50:00Z"),
+        ("rebuilt_at", "2030-06-11T04:00:00Z"),
+        ("regression_scanned_at", "2030-06-11T04:05:00Z"),
+        ("drift_reported_at", "2030-06-11T04:06:00Z"),
+    ] {
+        stamp(&pool, "bat_c", column, at).await;
+    }
+    let counter = Arc::new(Counter::default());
+
+    let found = run_batch_watchdog(&pool, &config(&counter), time(TUESDAY))
+        .await
+        .expect("run");
+    assert_eq!(found, report(2, 0, 2));
+    let stalled = |window: &str, message: &str| {
+        (
+            "warning".to_owned(),
+            json!({"kind": "nightly_smoke", "window": window, "last_step": "drift_report"}),
+            message.to_owned(),
+        )
+    };
+    // One transaction writes both, so they share a created_at: order them by subject.
+    let mut stored = alerts(&pool, "chain_incomplete").await;
+    stored.sort_by_key(|alert| alert.1.to_string());
+    assert_eq!(
+        stored,
+        vec![
+            stalled(
+                "2030-06-10",
+                "nightly_smoke 2030-06-10: batch bat_r completed, but its chain is \
+                 incomplete: regression_scan has not run by 2030-06-10T09:00:00Z (scheduled \
+                 2030-06-10T03:00:00Z; the last stage stamped is drift_report)",
+            ),
+            stalled(
+                "2030-06-11",
+                "nightly_smoke 2030-06-11: batch bat_c completed, but its chain is \
+                 incomplete: calibration has not run by 2030-06-11T09:00:00Z (scheduled \
+                 2030-06-11T03:00:00Z; the last stage stamped is drift_report)",
+            ),
+        ]
+    );
+    assert!(alerts(&pool, "nightly_missed").await.is_empty());
+    assert_eq!(counter.count(), 2);
+
+    // An origin that exports, on Monday: the 2030-06-09 night has the four analytics
+    // stamps but no export, and the 2030-W23 week has all five. 2030-06-10 has its alert.
+    finished(
+        &pool,
+        "bat_x",
+        "nightly_smoke",
+        "2030-06-09",
+        "2030-06-09T04:00:00Z",
+    )
+    .await;
+    finished(
+        &pool,
+        "bat_w",
+        "weekly_sweep",
+        "2030-W23",
+        "2030-06-09T05:00:00Z",
+    )
+    .await;
+    stamp(&pool, "bat_w", "exported_at", "2030-06-09T05:01:00Z").await;
+    let found = run_batch_watchdog(&pool, &exporting(&counter, true), time(MONDAY))
+        .await
+        .expect("exporting");
+    assert_eq!(found, report(3, 0, 1));
+    let exported: Vec<(Value, String)> = alerts(&pool, "chain_incomplete")
+        .await
+        .into_iter()
+        .filter(|(_, subject, _)| subject["window"] == "2030-06-09")
+        .map(|(_, subject, message)| (subject, message))
+        .collect();
+    assert_eq!(
+        exported,
+        vec![(
+            json!({"kind": "nightly_smoke", "window": "2030-06-09", "last_step": "drift_report"}),
+            "nightly_smoke 2030-06-09: batch bat_x completed, but its chain is incomplete: \
+             export has not run by 2030-06-09T09:00:00Z (scheduled 2030-06-09T03:00:00Z; the \
+             last stage stamped is drift_report)"
+                .to_owned(),
+        )]
+    );
+    assert_eq!(alerts(&pool, "chain_incomplete").await.len(), 3);
+    assert_eq!(counter.count(), 3);
     pool.close().await;
     db.close().await;
 }
@@ -466,8 +602,9 @@ fn the_config_takes_the_validated_schedules_of_the_role() {
     let origin = load("origin");
     assert_eq!(origin.role, Role::Origin);
     let client = JobClient::from_config(&origin).expect("origin client");
-    let config = BatchWatchdogConfig::new(&client, origin.nightly_grace, None);
+    let config = BatchWatchdogConfig::new(&client, origin.nightly_grace, true, None);
     assert_eq!(config.grace, Duration::from_secs(90 * 60));
+    assert!(config.exports);
     let schedules: Vec<(JobKind, &str)> = config
         .schedules
         .iter()
@@ -493,7 +630,7 @@ fn the_config_takes_the_validated_schedules_of_the_role() {
     let replica = load("replica");
     let client = JobClient::from_config(&replica).expect("replica client");
     assert!(!client.config().registers(JobKind::BatchWatchdog));
-    let config = BatchWatchdogConfig::new(&client, replica.nightly_grace, None);
+    let config = BatchWatchdogConfig::new(&client, replica.nightly_grace, false, None);
     assert!(config.schedules.is_empty());
 }
 

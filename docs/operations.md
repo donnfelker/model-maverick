@@ -218,7 +218,7 @@ logged, but it never blocks or fails the write that created the row.
 | `new_model_available` | info | `model_discovery` and the models refresh (D51) | A provider lists a text model that no catalog column covers. One alert per provider and base id. Enroll it or leave it (see "New models"). |
 | `model_withdrawn` | warning | `model_discovery` and the models refresh (D51) | A non-retired `direct` column's model is no longer in its provider's list. One alert per column. The column keeps its status until you deprecate it. |
 | `nightly_missed` | critical | `batch_watchdog` | A `nightly_smoke` or `weekly_sweep` window has no `completed` or `skipped` batch by its scheduled time plus `MAVERICK_NIGHTLY_GRACE`. A batch still running counts as missed. The subject is `{kind, window}`. One alert per window. See "Batch watchdog". |
-| `chain_incomplete` | warning | `batch_watchdog` | A batch completed, but `drift_report` has not run for it by the same deadline. The subject is `{kind, window, last_step}`: the follow-up stage stamped last, or `none`. One alert per window. |
+| `chain_incomplete` | warning | `batch_watchdog` | A batch completed, but a follow-up stage has not run for it by the same deadline: `rebuild`, `regression_scan`, `calibration`, `drift_report`, or `export` when the origin exports. The message names every stage that has not run. The subject is `{kind, window, last_step}`: the follow-up stage stamped last, or `none`. One alert per window. |
 | `nightly_summary` | info | the batch job, `regression_scan`, and `drift_report` | What one `nightly_smoke` or `weekly_sweep` batch did: its runs, cells, spend, regressions, and the night's drift. One alert per batch. The subject is `{kind, window, batch_id}`. `MAVERICK_NIGHTLY_SUMMARY=off` turns it off. See "Nightly summary". |
 
 Read the feed at `GET /internal/v1/alerts?since=&kind=` (internal listener, a bearer token
@@ -803,9 +803,12 @@ the chain.
   4. Run the window again: `batch run --kind nightly_smoke --window YYYY-MM-DD --dry-run`
      shows the spend decision, then `batch run` without `--dry-run` enqueues it. This
      also works for a `running` batch whose worker died.
-- **`chain_incomplete` (warning).** The batch completed, but `drift_report` has not run
-  by the grace. The subject's `last_step` names the stage stamped last.
-  1. Run `batch status`. The `CHAIN` column shows the stages done.
+- **`chain_incomplete` (warning).** The batch completed, but a follow-up stage has not
+  run by the grace. The message names each stage that has not run. The subject's
+  `last_step` names the stage stamped last.
+  1. Run `batch status`. The `CHAIN` column shows the stages done. A missing
+     `regression_scan` or `drift_report` also holds back the night's summary, which
+     waits for both.
   2. Find the failed chained job in the worker log. Each chained job runs under
      `MAVERICK_ANALYTICS_JOB_TIMEOUT` and has 5 attempts. A failed `aggregate_rebuild`
      also raises a critical `job_failure`.
@@ -832,9 +835,12 @@ checks the `nightly_smoke` and `weekly_sweep` windows that `MAVERICK_CRON_NIGHTL
   most `24h`). The watchdog does not check a window before it is due.
 - A due window with no `completed` or `skipped` batch raises a critical
   `nightly_missed`. A batch that is still `running` counts as missed.
-- A due window whose batch completed, but has no `drift_reported_at`, raises a warning
-  `chain_incomplete`. It names the follow-up stage stamped last. A batch with nothing
-  to run completes without a chain, so the watchdog does not check its chain.
+- A due window whose batch completed, but is missing a chain stamp, raises a warning
+  `chain_incomplete`. The stamps are `rebuilt_at`, `regression_scanned_at`,
+  `calibrated_at`, and `drift_reported_at`, plus `exported_at` when
+  `MAVERICK_MATRIX_EXPORT_DIR` is set. The message names each stage that has not run,
+  and the subject's `last_step` names the stage stamped last. A batch with nothing to
+  run completes without a chain, so the watchdog does not check its chain.
 - Each alert kind is written once per window. A night that runs late but finishes
   before the watchdog's next run raises nothing.
 - A window scheduled before graphile_worker first registered the kind's cron does not

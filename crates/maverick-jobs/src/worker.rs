@@ -190,7 +190,13 @@ pub fn worker_options(
         notifier: deps.notifier.clone(),
         listers: deps.model_listers,
     };
-    let watchdog = BatchWatchdogConfig::new(client, config.nightly_grace, deps.notifier.clone());
+    let rebuild_config = RebuildConfig::from_config(config, lease.clone());
+    let watchdog = BatchWatchdogConfig::new(
+        client,
+        config.nightly_grace,
+        rebuild_config.matrix_export_enabled,
+        deps.notifier.clone(),
+    );
     let summary = NightlySummaryConfig::from_config(config, deps.notifier.clone());
     let retention = RetentionConfig {
         notifier: deps.notifier,
@@ -213,9 +219,9 @@ pub fn worker_options(
         .add_extension(summary)
         .add_extension(DriftReportConfig {
             drift: DriftConfig::default(),
-            lease: lease.clone(),
+            lease,
         })
-        .add_extension(RebuildConfig::from_config(config, lease))
+        .add_extension(rebuild_config)
         .add_extension(probes)
         .add_extension(catalog)
         .add_extension(discovery)

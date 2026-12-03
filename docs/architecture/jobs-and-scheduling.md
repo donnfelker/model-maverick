@@ -24,7 +24,7 @@ Each kind is one `JobKind` variant, and each has a row here (`crates/maverick-jo
 | `capture_expiry` | Hourly hard-delete of expired debug captures and windows. |
 | `affinity_prune` | Hourly delete of expired conversation affinity rows (D44). |
 | `history_prune` | Daily prune of aged history. Aggregates, calibration, drift results, and audit rows are never pruned. |
-| `batch_watchdog` | Hourly on an origin: a critical `nightly_missed` for a nightly or weekly window of the last 48 hours with no finished batch after the grace, and a warning `chain_incomplete` for a completed batch that `drift_report` has not reached. One alert per window. |
+| `batch_watchdog` | Hourly on an origin: a critical `nightly_missed` for a nightly or weekly window of the last 48 hours with no finished batch after the grace, and a warning `chain_incomplete` for a completed batch with a follow-up stage not stamped (`aggregate_rebuild`, `regression_scan`, `calibration_score`, `drift_report`, and `matrix_export` when the origin exports). One alert per window. |
 
 The role decides which kinds a worker registers (D49). A replica registers no corpus kind
 (`prediction_lock`, the two batches, the three rebuild follow-ups, `model_discovery`,

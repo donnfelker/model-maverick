@@ -14,10 +14,14 @@
 //!
 //! - no `completed` or `skipped` batch: a critical `nightly_missed` alert, subject
 //!   `{kind, window}`. A batch still `running` counts as missed.
-//! - a `completed` batch that planned cells and has no `drift_reported_at`: a warning
-//!   `chain_incomplete` alert, subject `{kind, window, last_step}`. `last_step` is the
-//!   chain stage stamped last, or `none`. A batch with nothing to run completes without a
-//!   chain (`cells_planned` 0), so the watchdog does not check its chain.
+//! - a `completed` batch that planned cells and is missing a chain stamp: a warning
+//!   `chain_incomplete` alert, subject `{kind, window, last_step}`. The chain is
+//!   `aggregate_rebuild` (`rebuilt_at`), then `regression_scan`, `calibration_score`, and
+//!   `drift_report` side by side (`regression_scanned_at`, `calibrated_at`,
+//!   `drift_reported_at`), and `matrix_export` (`exported_at`) when the origin exports
+//!   (bead y7zj.2.9). The message names every stage not stamped. `last_step` is the stage
+//!   stamped last, or `none`. A batch with nothing to run completes without a chain
+//!   (`cells_planned` 0), so the watchdog does not check its chain.
 //!
 //! Each alert kind is written once per (kind, window): a run reads the stored subjects
 //! first. The reads and the writes commit in one transaction under an advisory lock, so
@@ -60,6 +64,9 @@ pub struct BatchWatchdogConfig {
     pub schedules: Vec<(JobKind, CronExpr)>,
     /// `MAVERICK_NIGHTLY_GRACE`.
     pub grace: Duration,
+    /// Whether the origin exports a matrix bundle after each rebuild
+    /// (`MAVERICK_MATRIX_EXPORT_DIR`). Then `exported_at` is a chain stage too.
+    pub exports: bool,
     pub notifier: Option<Arc<dyn AlertNotifier>>,
 }
 
@@ -69,6 +76,7 @@ impl std::fmt::Debug for BatchWatchdogConfig {
             .debug_struct("BatchWatchdogConfig")
             .field("schedules", &self.schedules)
             .field("grace", &self.grace)
+            .field("exports", &self.exports)
             .field("notifier", &self.notifier.is_some())
             .finish()
     }
@@ -76,10 +84,12 @@ impl std::fmt::Debug for BatchWatchdogConfig {
 
 impl BatchWatchdogConfig {
     /// The watched kinds' schedules as `JobClient::new` validated them. A role that does
-    /// not register a kind has no schedule for it.
+    /// not register a kind has no schedule for it. `exports` is
+    /// `RebuildConfig::matrix_export_enabled`.
     pub fn new(
         client: &JobClient,
         grace: Duration,
+        exports: bool,
         notifier: Option<Arc<dyn AlertNotifier>>,
     ) -> Self {
         let schedules = WATCHED
@@ -95,6 +105,7 @@ impl BatchWatchdogConfig {
         Self {
             schedules,
             grace,
+            exports,
             notifier,
         }
     }
@@ -224,19 +235,21 @@ pub async fn run_batch_watchdog(
             };
             match batch.as_ref() {
                 Some(batch) if batch.status == "completed" || batch.status == "skipped" => {
+                    let missing = missing_steps(batch, config.exports);
                     if batch.status == "skipped"
                         || batch.cells_planned == 0
-                        || batch.drift_reported_at.is_some()
+                        || missing.is_empty()
                         || stalled.contains(&subject)
                     {
                         continue;
                     }
                     let step = last_step(batch);
                     let message = format!(
-                        "{kind} {}: batch {} completed, but its chain stopped after {step}: \
-                         drift_report has not run by {deadline} (scheduled {})",
+                        "{kind} {}: batch {} completed, but its chain is incomplete: {} by \
+                         {deadline} (scheduled {}; the last stage stamped is {step})",
                         window.window,
                         batch.id,
+                        not_run(&missing),
                         rfc3339(window.scheduled_at),
                     );
                     let chain = ChainSubject {
@@ -359,8 +372,9 @@ async fn stored_windows(
         .collect())
 }
 
-/// The chain stage stamped last, or `none`. On a tie the later stage wins.
-fn last_step(batch: &Batch) -> &'static str {
+/// The chain stages in order, by the names `maverick batch status` shows, with their
+/// stamps.
+fn stages(batch: &Batch) -> [(&'static str, Option<DateTime<Utc>>); 5] {
     [
         ("rebuild", batch.rebuilt_at),
         ("regression_scan", batch.regression_scanned_at),
@@ -368,10 +382,35 @@ fn last_step(batch: &Batch) -> &'static str {
         ("drift_report", batch.drift_reported_at),
         ("export", batch.exported_at),
     ]
-    .into_iter()
-    .filter_map(|(step, at)| at.map(|at| (at, step)))
-    .max_by_key(|(at, _)| *at)
-    .map_or("none", |(_, step)| step)
+}
+
+/// The chain stage stamped last, or `none`. On a tie the later stage wins.
+fn last_step(batch: &Batch) -> &'static str {
+    stages(batch)
+        .into_iter()
+        .filter_map(|(step, at)| at.map(|at| (at, step)))
+        .max_by_key(|(at, _)| *at)
+        .map_or("none", |(_, step)| step)
+}
+
+/// The chain stages with no stamp, in chain order. `export` counts only when the origin
+/// exports.
+fn missing_steps(batch: &Batch, exports: bool) -> Vec<&'static str> {
+    stages(batch)
+        .into_iter()
+        .filter(|(step, at)| at.is_none() && (exports || *step != "export"))
+        .map(|(step, _)| step)
+        .collect()
+}
+
+/// "a has not run", "a and b have not run", "a, b, and c have not run".
+fn not_run(steps: &[&str]) -> String {
+    match steps {
+        [] => String::new(),
+        [one] => format!("{one} has not run"),
+        [first, second] => format!("{first} and {second} have not run"),
+        [rest @ .., last] => format!("{}, and {last} have not run", rest.join(", ")),
+    }
 }
 
 fn deadline(window: &ScheduledWindow, grace: Duration) -> String {
@@ -624,5 +663,72 @@ mod tests {
         ] {
             assert_eq!(last_step(&batch(stamps)), expected, "{stamps:?}");
         }
+    }
+
+    /// Every stage without a stamp is missing, in chain order. `export` is a stage only
+    /// when the origin exports.
+    #[test]
+    fn every_unstamped_stage_is_missing() {
+        const A: &str = "2030-06-10T04:00:00Z";
+        for (stamps, exports, expected) in [
+            ([Some(A), Some(A), Some(A), Some(A), None], false, vec![]),
+            (
+                [Some(A), Some(A), Some(A), Some(A), None],
+                true,
+                vec!["export"],
+            ),
+            ([Some(A), Some(A), Some(A), Some(A), Some(A)], true, vec![]),
+            (
+                [Some(A), None, Some(A), Some(A), None],
+                false,
+                vec!["regression_scan"],
+            ),
+            (
+                [Some(A), Some(A), None, Some(A), None],
+                false,
+                vec!["calibration"],
+            ),
+            (
+                [Some(A), Some(A), Some(A), None, None],
+                false,
+                vec!["drift_report"],
+            ),
+            (
+                [None, None, None, None, None],
+                false,
+                vec!["rebuild", "regression_scan", "calibration", "drift_report"],
+            ),
+            (
+                [None, None, None, None, None],
+                true,
+                vec![
+                    "rebuild",
+                    "regression_scan",
+                    "calibration",
+                    "drift_report",
+                    "export",
+                ],
+            ),
+        ] {
+            assert_eq!(
+                missing_steps(&batch(stamps), exports),
+                expected,
+                "{stamps:?} exports={exports}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_missing_stages_read_as_a_list() {
+        assert_eq!(not_run(&["drift_report"]), "drift_report has not run");
+        assert_eq!(
+            not_run(&["regression_scan", "drift_report"]),
+            "regression_scan and drift_report have not run"
+        );
+        assert_eq!(
+            not_run(&["regression_scan", "calibration", "drift_report"]),
+            "regression_scan, calibration, and drift_report have not run"
+        );
+        assert_eq!(not_run(&[]), "");
     }
 }
