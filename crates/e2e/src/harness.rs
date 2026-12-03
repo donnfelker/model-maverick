@@ -1,8 +1,9 @@
-//! Shared pieces of the process-level tests (`tests/full_stack.rs`, `tests/latency.rs`):
-//! where the workspace and the built binaries are, numbered step logging, logged HTTP
-//! exchanges, and small database polls.
+//! Shared pieces of the process-level tests (`tests/full_stack.rs`, `tests/latency.rs`,
+//! `tests/nightly_rehearsal.rs`): where the workspace and the built binaries are, numbered
+//! step logging, logged HTTP exchanges, and small database polls.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use reqwest::header::HeaderMap;
@@ -54,12 +55,30 @@ pub fn binaries() -> (PathBuf, PathBuf) {
     (engine, proxy)
 }
 
+/// The current UTC time, to the millisecond: `2026-12-03T10:00:01.234Z`.
+#[must_use]
+pub fn utc_stamp() -> String {
+    chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string()
+}
+
+/// The current step's label (`[03] title`), empty before the first step and after
+/// [`Steps::finish`]. A [`FailureReport`](crate::process::FailureReport) reads it to name
+/// the failing step.
+pub type CurrentStep = Arc<Mutex<String>>;
+
 /// Numbered steps with elapsed times. `MAVERICK_E2E_BREAK=<n>` fails step `n` on purpose.
+///
+/// [`Steps::stamped`] also prints each step's UTC start time and a `PASS` line when the
+/// step closes.
 pub struct Steps {
     number: usize,
     started: Instant,
     step_started: Instant,
     broken: Option<usize>,
+    stamped: bool,
+    current: CurrentStep,
 }
 
 impl Default for Steps {
@@ -79,7 +98,26 @@ impl Steps {
             broken: std::env::var("MAVERICK_E2E_BREAK")
                 .ok()
                 .and_then(|step| step.parse().ok()),
+            stamped: false,
+            current: CurrentStep::default(),
         }
+    }
+
+    /// Starts the clock. Each header also shows its UTC start time, and each step that
+    /// closes prints `PASS` with its UTC end time.
+    #[must_use]
+    pub fn stamped() -> Self {
+        Self {
+            stamped: true,
+            ..Self::new()
+        }
+    }
+
+    /// The current step's label, shared: give it to a
+    /// [`FailureReport`](crate::process::FailureReport) so a failure names its step.
+    #[must_use]
+    pub fn current(&self) -> CurrentStep {
+        Arc::clone(&self.current)
     }
 
     /// Closes the previous step and prints the next header.
@@ -87,24 +125,58 @@ impl Steps {
     /// # Panics
     /// When this is the step `MAVERICK_E2E_BREAK` names.
     pub fn begin(&mut self, title: &str) {
-        if self.number > 0 {
-            eprintln!(
-                "    ok in {:.2}s",
-                self.step_started.elapsed().as_secs_f64()
-            );
-        }
+        self.close();
         self.number += 1;
         self.step_started = Instant::now();
-        eprintln!(
-            "\n=== [{:02}] {title}  (t+{:.1}s)",
-            self.number,
-            self.started.elapsed().as_secs_f64()
-        );
+        let label = format!("[{:02}] {title}", self.number);
+        let elapsed = self.started.elapsed().as_secs_f64();
+        if self.stamped {
+            eprintln!("\n=== {} {label}  (t+{elapsed:.1}s)", utc_stamp());
+        } else {
+            eprintln!("\n=== {label}  (t+{elapsed:.1}s)");
+        }
+        *self.current.lock().unwrap_or_else(PoisonError::into_inner) = label;
         assert!(
             self.broken != Some(self.number),
             "step {} broken on purpose (MAVERICK_E2E_BREAK)",
             self.number
         );
+    }
+
+    /// Closes the last step and clears the current step. A stamped run prints the last
+    /// `PASS` line and the total.
+    pub fn finish(&mut self) {
+        self.close();
+        if self.stamped {
+            eprintln!(
+                "\n{} PASS: {} steps in {:.1}s",
+                utc_stamp(),
+                self.number,
+                self.started.elapsed().as_secs_f64()
+            );
+        }
+        self.number = 0;
+        self.current
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    /// Prints the open step's closing line.
+    fn close(&self) {
+        if self.number == 0 {
+            return;
+        }
+        let took = self.step_started.elapsed().as_secs_f64();
+        if self.stamped {
+            eprintln!(
+                "    {} PASS [{:02}] in {took:.2}s",
+                utc_stamp(),
+                self.number
+            );
+        } else {
+            eprintln!("    ok in {took:.2}s");
+        }
     }
 
     /// One indented line under the current step.

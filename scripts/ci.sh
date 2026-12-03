@@ -219,7 +219,17 @@ run_e2e() {
     # Needs Docker. Process logs and the fake provider's request log land in
     # target/e2e/<timestamp>/; a failure prints every process log's tail.
     run_logged e2e full-stack scripts/e2e.sh
+    run_rehearsal
     run_sealed
+}
+
+run_rehearsal() {
+    # The nightly rehearsal (bead y7zj.2.7): two simulated nights with drift between them
+    # and a missed third night, on the real binaries against the fake provider over HTTP.
+    # Needs Docker. A passing run takes under two minutes after the build; the budget stops
+    # a hung run. Process logs land in target/nightly-rehearsal/<timestamp>/; a failure
+    # names its step and prints the last 50 lines of every process log.
+    run_logged e2e nightly-rehearsal timeout --kill-after=30s 15m scripts/nightly-rehearsal.sh
 }
 
 run_sealed() {

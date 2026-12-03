@@ -86,7 +86,7 @@ Other top-level directories:
 | `reference/` | The exact Go behavior (strings, constants, order, quirks) for points the specs do not fix. |
 | `plans/` | The design summary, decisions, and build order. |
 | `docs/` | Product and operator documentation, plus `docs/architecture/`. |
-| `scripts/` | `ci.sh` (the test tiers), `e2e.sh`, `latency.sh`, `docker-smoke.sh`, `backup.sh` and `restore-test.sh`, `sqlx-prepare.sh`, the demo, and the live smoke script. |
+| `scripts/` | `ci.sh` (the test tiers), `e2e.sh`, `nightly-rehearsal.sh`, `latency.sh`, `docker-smoke.sh`, `backup.sh` and `restore-test.sh`, `sqlx-prepare.sh`, the demo, and the live smoke script. |
 
 ## Getting started
 
@@ -185,7 +185,7 @@ All tests run through the tiers in [`scripts/ci.sh`](scripts/ci.sh):
 | `fast` | `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test --workspace`, `cargo deny`, the sqlx offline check, the strict manifest audit (`parity_coverage --strict`), the `#[instrument]` lint (`scripts/check-instrumentation.sh`), and two grep checks with their own test (`scripts/tests/ci-checks.sh`): no match of the old try-it label, and no billing state in engine source or schema (`plans/production-proxy-plan.md` §8). The store and job tests on a real Postgres (testcontainers) run here, inside `cargo test --workspace`. |
 | `db` | A placeholder. It has no separate suite, because the store and job tests already run in `fast`. |
 | `parity` | The proxy replay, the API replay, and the SDK conformance scenarios (proxy and core-direct), each checked against the reviewed `DIVERGENCES.md` allowlist. |
-| `e2e` | The full-stack script (`scripts/e2e.sh`): the real binaries on Postgres against the fake provider. |
+| `e2e` | The full-stack script (`scripts/e2e.sh`): the real binaries on Postgres against the fake provider. Then the nightly rehearsal (`scripts/nightly-rehearsal.sh`): two simulated nights with drift between them and a missed third night, checked through the ledger, the alerts, the drift API, and `maverick drift report`. |
 | `mutants` / `mutants-diff` | `cargo-mutants` on `maverick-domain` (a full run or one shard, or only the changed lines). CI runs the changed lines on each push and the full run in eight nightly shards. |
 
 ```bash

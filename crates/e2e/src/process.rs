@@ -20,7 +20,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-/// How many log lines a failure report shows per process.
+use crate::harness::{CurrentStep, utc_stamp};
+
+/// How many log lines a failure report shows per process, unless
+/// [`FailureReport::tail_lines`] sets another number.
 pub const TAIL_LINES: usize = 200;
 
 /// The run's artifact directory, `<root>/target/e2e/<UTC timestamp>/`, and the logs in it.
@@ -274,9 +277,12 @@ pub fn tail(log: &str, lines: usize) -> String {
 type Note = Box<dyn Fn() -> String + Send>;
 
 /// Prints every process log's tail, and any extra notes, when dropped during a panic.
+/// With [`FailureReport::step`], it first prints `FAIL` and the failing step.
 pub struct FailureReport {
     artifacts: Artifacts,
     notes: Mutex<Vec<Note>>,
+    tail_lines: usize,
+    step: Option<CurrentStep>,
 }
 
 impl FailureReport {
@@ -286,7 +292,23 @@ impl FailureReport {
         Self {
             artifacts: artifacts.clone(),
             notes: Mutex::default(),
+            tail_lines: TAIL_LINES,
+            step: None,
         }
+    }
+
+    /// Shows the last `lines` lines of each process log.
+    #[must_use]
+    pub fn tail_lines(mut self, lines: usize) -> Self {
+        self.tail_lines = lines;
+        self
+    }
+
+    /// Names the failing step: the label in `step` ([`crate::harness::Steps::current`]).
+    #[must_use]
+    pub fn step(mut self, step: CurrentStep) -> Self {
+        self.step = Some(step);
+        self
     }
 
     /// Adds a note computed at failure time (for example the fake provider's misses).
@@ -300,16 +322,29 @@ impl Drop for FailureReport {
         if !std::thread::panicking() {
             return;
         }
+        let failed = self
+            .step
+            .as_ref()
+            .map(|step| {
+                step.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone()
+            })
+            .filter(|label| !label.is_empty());
+        if let Some(label) = &failed {
+            eprintln!("\n{} FAIL {label}", utc_stamp());
+        }
         eprintln!(
-            "\n##### e2e FAILED; artifacts in {} #####",
+            "\n##### e2e FAILED{}; artifacts in {} #####",
+            failed.map_or_else(String::new, |label| format!(" at step {label}")),
             self.artifacts.dir().display()
         );
         for note in self.notes.lock().expect("notes").iter() {
             eprintln!("{}", note());
         }
         for (name, log) in self.artifacts.logs() {
-            eprintln!("\n----- {name}.log (last {TAIL_LINES} lines) -----");
-            eprintln!("{}", tail(&log, TAIL_LINES));
+            eprintln!("\n----- {name}.log (last {} lines) -----", self.tail_lines);
+            eprintln!("{}", tail(&log, self.tail_lines));
         }
     }
 }
