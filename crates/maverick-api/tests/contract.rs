@@ -295,6 +295,13 @@ const ENDPOINTS: &[Endpoint] = &[
         "/internal/v1/captures/cap_x/prompt",
         "",
     ),
+    internal("GET", "/internal/v1/batches", "/internal/v1/batches", ""),
+    internal(
+        "GET",
+        "/internal/v1/batches/{id}",
+        "/internal/v1/batches/bat_x",
+        "",
+    ),
     Endpoint {
         internal: true,
         method: "GET",
@@ -896,6 +903,9 @@ const REQUIRED: &[(&str, u16, &str)] = &[
         422,
         "invalid_request",
     ),
+    // The batch ledger (gap plan §3.1, bead model-maverick-y7zj.2.2).
+    ("GET /internal/v1/batches", 422, "invalid_request"),
+    ("GET /internal/v1/batches/{id}", 404, "not_found"),
 ];
 
 /// Pairs the recording does not hold, each with its Rust test.
@@ -1067,6 +1077,20 @@ const RUST: &[(&str, u16, &str, &str, &str)] = &[
         "single_tenant_install",
         "single_tenant.rs",
         "replica_refuses_tenant_administration",
+    ),
+    (
+        "GET /internal/v1/batches",
+        422,
+        "invalid_request",
+        "batches_api.rs",
+        "every_bad_parameter_is_422_invalid_request",
+    ),
+    (
+        "GET /internal/v1/batches/{id}",
+        404,
+        "not_found",
+        "batches_api.rs",
+        "an_unknown_id_or_another_job_kind_is_404",
     ),
 ];
 

@@ -328,8 +328,25 @@ async fn pages_use_a_stable_time_and_id_keyset_with_all_filters() {
     batches::finish_batch(&pool, "bat_b", "worker", BatchEnd::Skipped)
         .await
         .unwrap();
+    // Every job kind leases a row here. The newest row is not a batch kind, so a list of
+    // the batch kinds never shows it.
+    let mut conn = pool.acquire().await.unwrap();
+    batches::claim_batch(
+        &mut conn,
+        &BatchClaim {
+            id: "job_rebuild",
+            kind: "aggregate_rebuild",
+            batch_window: "2026-12-01",
+            worker_id: "worker",
+            lease_ttl_secs: 600.0,
+        },
+        |_| false,
+    )
+    .await
+    .unwrap();
+    drop(conn);
     let query = BatchPageQuery {
-        kind: "",
+        kinds: &["nightly_smoke", "weekly_sweep"],
         status: "",
         since: None,
         cursor: None,
@@ -360,7 +377,7 @@ async fn pages_use_a_stable_time_and_id_keyset_with_all_filters() {
     let filtered = batches::list_batches(
         &pool,
         &BatchPageQuery {
-            kind: "nightly_smoke",
+            kinds: &["nightly_smoke"],
             status: "skipped",
             ..query
         },
@@ -373,7 +390,7 @@ async fn pages_use_a_stable_time_and_id_keyset_with_all_filters() {
         batches::list_batches(
             &pool,
             &BatchPageQuery {
-                kind: "weekly_sweep",
+                kinds: &["weekly_sweep"],
                 ..query
             }
         )
@@ -386,6 +403,31 @@ async fn pages_use_a_stable_time_and_id_keyset_with_all_filters() {
             &pool,
             &BatchPageQuery {
                 since: Some(Utc.with_ymd_and_hms(2026, 12, 2, 0, 0, 0).unwrap()),
+                ..query
+            }
+        )
+        .await
+        .unwrap()
+        .is_empty()
+    );
+    let rebuild = batches::list_batches(
+        &pool,
+        &BatchPageQuery {
+            kinds: &["aggregate_rebuild"],
+            ..query
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        rebuild.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(),
+        ["job_rebuild"]
+    );
+    assert!(
+        batches::list_batches(
+            &pool,
+            &BatchPageQuery {
+                kinds: &[],
                 ..query
             }
         )

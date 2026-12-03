@@ -1110,6 +1110,8 @@ fn internal_v1_router(state: AuthState, api: ApiState) -> Router {
         .route("/tenants/{id}/constraints", any(internal::constraints))
         .route("/tenants/{id}/limits", any(internal::limits))
         .route("/alerts", any(internal::alerts))
+        .route("/batches", any(internal::batches::list))
+        .route("/batches/{id}", any(internal::batches::one))
         .route("/columns", any(internal::create_column))
         .route("/columns/{id}", any(internal::update_column))
         .route("/models/refresh", any(internal::refresh::models_refresh))

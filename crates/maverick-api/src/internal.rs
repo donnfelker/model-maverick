@@ -31,6 +31,7 @@ use sqlx::PgPool;
 
 use crate::config::{self, ConfigFailure, Resource};
 
+pub(crate) mod batches;
 pub(crate) mod refresh;
 use crate::strict::{self, invalid, malformed, required_field};
 use crate::{

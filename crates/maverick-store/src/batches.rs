@@ -495,7 +495,7 @@ pub async fn stamp_chain<'e>(
 }
 
 /// The keyset position after the last row of a page, ordered by creation time and id.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BatchCursor {
     pub created_at: DateTime<Utc>,
     pub id: String,
@@ -505,8 +505,10 @@ pub struct BatchCursor {
 /// endpoint-specific cursor, as on the history endpoints (docs/api.md).
 #[derive(Debug, Clone, Copy)]
 pub struct BatchPageQuery<'a> {
-    /// Empty means every kind or status.
-    pub kind: &'a str,
+    /// The kinds to list. Every job kind has lease rows here, so a caller names the ones it
+    /// wants (the batch API passes `nightly_smoke` and `weekly_sweep`). Empty lists nothing.
+    pub kinds: &'a [&'a str],
+    /// Empty means every status.
     pub status: &'a str,
     pub since: Option<DateTime<Utc>>,
     pub cursor: Option<&'a BatchCursor>,
@@ -526,11 +528,11 @@ pub async fn list_batches<'e>(
                 runs_timeout, runs_parse_failure, projected_usd, actual_usd, judge_usd,
                 refusal_reason, rebuilt_at, regression_scanned_at, calibrated_at,
                 drift_reported_at, exported_at
-         from batches where ($1 = '' or kind = $1) and ($2 = '' or status = $2)
+         from batches where kind = any($1::text[]) and ($2 = '' or status = $2)
            and ($3::timestamptz is null or created_at >= $3)
            and ($4::timestamptz is null or (created_at, id) < ($4, $5))
          order by created_at desc, id desc limit $6",
-        query.kind,
+        query.kinds as _,
         query.status,
         query.since,
         query.cursor.map(|c| c.created_at),

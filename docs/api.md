@@ -1076,7 +1076,7 @@ through the column PUT on a replica is stored as local (`"source": "local"`),
 whatever `source` the request sent, and bundle imports never overwrite it. On an
 origin the snapshot is stored as sent.
 
-All 17 routes:
+All 19 routes:
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -1097,6 +1097,8 @@ All 17 routes:
 | POST | `/internal/v1/corpus/activate` | Change the active corpus version |
 | GET | `/internal/v1/captures` | List debug captures (no prompt text) |
 | GET | `/internal/v1/captures/{id}/prompt` | Decrypt and read one captured prompt (audited) |
+| GET | `/internal/v1/batches` | List benchmark batches (the nightly ledger) |
+| GET | `/internal/v1/batches/{id}` | One batch: counts, spend, and chain status |
 
 ### POST /internal/v1/tenants
 
@@ -1389,6 +1391,69 @@ decision trace. Nothing is classified again here, unlike replay. Every attempt
 appends a `capture_access_log` row (action `read`, actor the internal token's
 label): a hit, an expired capture, a hard-deleted one, and an unknown id.
 Expired or hard-deleted: `410 capture_expired`. Unknown id: `404`.
+
+### GET /internal/v1/batches, GET /internal/v1/batches/{id}
+
+The nightly ledger (gap plan §3.1). A batch is one benchmark run of the kind
+`nightly_smoke` or `weekly_sweep` for one window. Other job kinds also hold
+lease rows in the same table, and these endpoints never show them. A replica
+runs no batches, so its list is an empty page.
+
+`GET /internal/v1/batches?kind=&status=&since=&limit=&cursor=` lists batches
+newest first (by creation time, then id). It follows the
+[Pagination contract](#pagination-contract). `kind` is `nightly_smoke` or
+`weekly_sweep`, and `status` is `running`, `completed`, or `skipped`.
+`since` keeps batches created at or after that time. The checks run in the
+history endpoints' order: an unknown parameter, `limit`, `since`, `kind`,
+`status`, then `cursor`. Each failure is `422 invalid_request`, for example:
+
+```json
+{"error":{"code":"invalid_request","message":"kind \"price_sync\" is not one of [nightly_smoke weekly_sweep]","details":{"field":"kind","value":"price_sync"}}}
+```
+
+```json
+{
+  "batches": [
+    { "id": "bat_01K...", "kind": "nightly_smoke", "window": "2026-12-02",
+      "status": "completed", "attempt": 1,
+      "created_at": "2026-12-02T07:00:00Z", "started_at": "2026-12-02T07:00:02Z",
+      "completed_at": "2026-12-02T07:35:10Z", "updated_at": "2026-12-02T08:10:00Z",
+      "lease": { "owner": "worker-1", "expires_at": "2026-12-02T07:40:00Z",
+                 "heartbeat_at": "2026-12-02T07:30:00Z" },
+      "cells": { "planned": 120, "skipped": 3 },
+      "runs": { "ok": 110, "failed": 4, "timeout": 2, "parse_failure": 1 },
+      "spend": { "projected_usd": 1.25, "actual_usd": 1.1, "judge_usd": 0.05 },
+      "refusal_reason": null,
+      "chain": { "rebuilt_at": "2026-12-02T07:40:00Z",
+                 "regression_scanned_at": "2026-12-02T07:45:00Z",
+                 "calibrated_at": "2026-12-02T07:50:00Z",
+                 "drift_reported_at": null, "exported_at": null } }
+  ],
+  "next_cursor": "djF8YmF0fDIwMjYtMTIt..."
+}
+```
+
+`GET /internal/v1/batches/{id}` returns one batch, the same object as a list
+entry. An unknown id, or the id of another job kind's lease row, is
+`404 not_found` (`batch <id> does not exist`, details `{"batch_id"}`).
+
+The fields:
+
+- `window` is the schedule window: a date (`2026-12-02`) for `nightly_smoke`,
+  an ISO week (`2026-W49`) for `weekly_sweep`.
+- `attempt` counts lease claims. It grows when a worker takes over a stale lease.
+- `lease` is the worker that holds or last held the batch.
+- `cells` and `runs` are the batch totals: cells planned and skipped, and
+  runs by result (`failed` is a provider error).
+- `spend` is in US dollars, exact to the micro-dollar. `projected_usd` is the
+  G8 projection, `null` until the batch starts. `actual_usd` is the cost of
+  the batch's runs. `judge_usd` is grading spend. It is kept apart, and the G8
+  guard does not count it.
+- `refusal_reason` is `spend_refusal` when the G8 guard skipped the batch,
+  else `null`.
+- `chain` has the time each follow-up job finished for this batch: the
+  aggregate rebuild, the regression scan, calibration scoring, the drift report,
+  and the matrix export. A stage that has not run is `null`.
 
 ## GET /health/detail (internal listener)
 
