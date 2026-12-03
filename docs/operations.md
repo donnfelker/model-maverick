@@ -716,8 +716,8 @@ inside `maverick serve`: skip them with `--api-only`, or run them alone with
 - **Roles (D49):** a replica registers only the jobs listed in "Deployment role". The
   other kinds are never claimed there, even when one is already queued.
 - **Chaining:** `nightly_smoke` and `weekly_sweep` enqueue `aggregate_rebuild`, which
-  enqueues `regression_scan` and `calibration_score`, and `matrix_export` on an origin
-  that exports. A partly failed batch still rebuilds
+  enqueues `regression_scan`, `calibration_score`, and `drift_report`, and `matrix_export`
+  on an origin that exports. A partly failed batch still rebuilds
   from what completed, and a completion below 90% raises `job_failure`. Keep
   `prediction_lock` before the nightly batch: both key the same UTC date.
 - **One execution per window (D10):** the engine owns the uniqueness, not the queue. Each
@@ -730,6 +730,95 @@ inside `maverick serve`: skip them with `--api-only`, or run them alone with
   (default 15 min), and the other jobs under 60 s. Batches get 3 attempts, the other jobs 5.
 - **No lost failure tail (D11):** the failure alert and the follow-up rebuild are written in
   the same transaction that records the batch outcome.
+
+## Nightly runs
+
+The origin benchmarks the columns every night and every week. This section is the
+operator's routine. "Batch watchdog", "Nightly summary", and "Batch status and reruns"
+below are the reference for each tool. `docs/architecture/nightly-benchmark.md` explains
+the chain.
+
+### The schedule
+
+- `prediction_lock` runs at 02:50 UTC, `nightly_smoke` at 03:00 UTC, and `weekly_sweep`
+  at 04:00 UTC on Sunday. `MAVERICK_CRON_NIGHTLY` and `MAVERICK_CRON_WEEKLY` change the
+  times. Keep `prediction_lock` before the nightly batch.
+- Every schedule is in UTC. Run the worker with `TZ` unset or `TZ=UTC`.
+- A `nightly_smoke` window is its UTC date (`2026-12-02`). A `weekly_sweep` window is
+  its ISO week (`2026-W49`).
+- The crons do not backfill. A night that the worker was down for does not run later by
+  itself. The watchdog reports it, and `batch run` runs it.
+- A replica runs no batches. It imports the origin's matrix instead.
+
+### Check last night
+
+1. Read the night's `nightly_summary` alert. It arrives by email and webhook, and the
+   alert feed lists it:
+
+   ```sh
+   curl -s "$INTERNAL/alerts?kind=nightly_summary&since=YYYY-MM-DD" -H "$AUTH"
+   ```
+
+   The summary comes once the batch's `regression_scan` and `drift_report` have run. A
+   skipped batch, and a batch with nothing to run, get theirs at once. No summary means
+   the chain has not finished. Step 2 shows where it stopped.
+2. Check the ledger:
+
+   ```sh
+   kamal app exec --roles=web --primary "batch status --last 7"
+   ```
+
+   A good night's batch is `completed`, with mostly `OK` runs, `SPEND_USD` under the
+   cap, and `CHAIN` `rebuild,regression_scan,calibration,drift_report` (with `export` on
+   an origin that exports). `GET /internal/v1/batches` has the same rows as JSON, and
+   `GET /internal/v1/batches/{id}` adds the night's drift counts.
+3. Check the night's other alerts with `GET /internal/v1/alerts?since=YYYY-MM-DD`:
+   `spend_warning`, `spend_refusal`, `job_failure`, and `regression`.
+4. `GET /health/detail` has `job_queue` `ok`, and `last_batch_times.nightly_smoke` is
+   the night's completion time.
+
+`INTERNAL` and `AUTH` are as in `docs/runbook-go-live.md`: the internal listener and one
+`MAVERICK_INTERNAL_TOKENS` entry.
+
+### When an alert arrives
+
+- **`nightly_summary` (info).** Read the status line first.
+  - `skipped (spend_refusal)`: the spend guard refused the night, and the night does not
+    run again. Run `spend preview --job nightly_smoke` to see the projection. Then raise
+    `MAVERICK_SPEND_NIGHTLY_CAP_USD` (or `MAVERICK_SPEND_WEEKLY_CAP_USD`), or retire
+    columns, before the next night.
+  - Many `failed` or `timed out` runs: a provider had trouble. The batch still rebuilt
+    from what completed. A completion below 90% also raises `job_failure`.
+  - `regressions` above 0: read the `regression` alerts that name the batch.
+- **`nightly_missed` (critical).** The window has no `completed` or `skipped` batch at
+  its scheduled time plus `MAVERICK_NIGHTLY_GRACE` (default `6h`).
+  1. Run `batch status --last 3`. A `running` batch is still running, or its worker
+     died. A batch job has 3 attempts. A retry takes over the lease and resumes under
+     the same id without repeating the runs it stored.
+  2. No batch means the cron did not fire. Either the worker was down at the scheduled
+     time, or it runs with another `TZ`.
+  3. Check that `GET /health/detail` has `job_queue` `ok`, and fix the worker first.
+  4. Run the window again: `batch run --kind nightly_smoke --window YYYY-MM-DD --dry-run`
+     shows the spend decision, then `batch run` without `--dry-run` enqueues it. This
+     also works for a `running` batch whose worker died.
+- **`chain_incomplete` (warning).** The batch completed, but `drift_report` has not run
+  by the grace. The subject's `last_step` names the stage stamped last.
+  1. Run `batch status`. The `CHAIN` column shows the stages done.
+  2. Find the failed chained job in the worker log. Each chained job runs under
+     `MAVERICK_ANALYTICS_JOB_TIMEOUT` and has 5 attempts. A failed `aggregate_rebuild`
+     also raises a critical `job_failure`.
+  3. Fix the cause. A job with attempts left finishes the chain on its next try, and the
+     summary follows. No command reruns one stage of a completed batch: `batch run`
+     refuses a completed window. Take a stage that used all its attempts to the owner.
+
+### Metrics and dashboards
+
+With `MAVERICK_OTEL_EXPORTER_ENDPOINT` set, each finished batch records the
+`maverick.batch.*` metrics: the duration, the runs by status, the skipped cells, the
+spend by component, and the chain lag. "Batch metrics" in
+`docs/architecture/observability.md` lists them. `docs/ops/grafana/nightly.json` is an
+example Grafana dashboard for them. The metrics suit dashboards and Prometheus alert
+rules. The watchdog and the summary read the database, so they need no collector.
 
 ### Batch watchdog
 

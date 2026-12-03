@@ -472,12 +472,37 @@ The worker registers its cron triggers in graphile_worker. The schedules are in 
 
    Each scheduled kind is listed, including `prediction_lock` and `nightly_smoke`.
 
-2. **After the first night:**
+2. **Before the first night,** preview the spend decision for the night:
+
+   ```sh
+   kamal app exec --roles=web --primary "batch run --kind nightly_smoke --window YYYY-MM-DD --dry-run"
+   ```
+
+   It prints the `spend preview` report and enqueues nothing. A `refuse` decision means
+   the cap is too low for the catalog. Fix that before 03:00 UTC.
+
+3. **After the first night** (bead 3hk.9.6, the first live nightly under the spend cap):
+   - The ledger has the night:
+
+     ```sh
+     kamal app exec --roles=web --primary "batch status --last 1"
+     ```
+
+     The batch is `completed`, with mostly `OK` runs, `SPEND_USD` under the cap, and
+     `CHAIN` `rebuild,regression_scan,calibration,drift_report`.
+   - The night has one `nightly_summary`, by email or webhook, or here:
+
+     ```sh
+     curl -s "$INTERNAL/alerts?kind=nightly_summary&since=YYYY-MM-DD" -H "$AUTH"
+     ```
+
+     Its status line says `completed`, and its spend line is under the cap.
+   - `GET $INTERNAL/alerts?since=YYYY-MM-DD` has no `spend_refusal`, no `job_failure`,
+     no `nightly_missed`, and no `chain_incomplete`.
    - `/health/detail` shows `last_batch_times.nightly_smoke`.
-   - `GET $INTERNAL/alerts` has no `spend_refusal` and no `job_failure`.
    - `kamal app logs --roles=worker` has the batch's projected and actual spend.
 
-The first live nightly under the spend cap is bead 9.6.
+If an alert names the night, follow "Nightly runs" in `docs/operations.md`.
 
 ## 10. Public matrix bundles [owner]
 
